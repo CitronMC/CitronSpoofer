@@ -3,6 +3,7 @@
 #include "citron/logo.h"
 #include "citron/paths.h"
 #include "citron/gear_path.h"
+#include "citron/icons_path.h"
 #include "imgui_internal.h"
 #include <windows.h>
 #include <shellapi.h>
@@ -18,7 +19,6 @@ using namespace citron::layout;
 namespace {
 
 ImU32 kAmber = IM_COL32(0xe5, 0xc1, 0x5a, 0xff);   // #e5c15a "not supported"
-constexpr float kPi = 3.14159265f;
 
 const char* kUrlGithub  = "https://github.com/center2055/CitronSpoofer";
 const char* kUrlDiscord = "https://discord.gg/y3MVspPzKQ";
@@ -66,16 +66,27 @@ cui::Hit IconSlot(const char* id, ImVec2 center) {
     return h;
 }
 
-void IconCopy(ImVec2 c, ImU32 col) {
-    cui::RectBorder(ImVec2(c.x - 1, c.y - 1), ImVec2(c.x + 6, c.y + 6), col, 2.f, 1.4f);
-    cui::RectBorder(ImVec2(c.x - 6, c.y - 6), ImVec2(c.x + 1, c.y + 1), col, 2.f, 1.4f);
+// Draw a flattened Lucide glyph (tools/gen_icons.py) centred on `c` at `px`. Each subpath keeps its
+// own closed flag, because these are open strokes rather than filled outlines.
+void DrawGlyph(const icons::Glyph& g, ImVec2 c, float px, ImU32 col) {
+    const float s = px / icons::kViewBox;
+    const float th = (icons::kStroke * s) < 1.2f ? 1.2f : icons::kStroke * s;
+    ImDrawList* dl = cui::DL();
+    const ImVec2 o = cui::S(ImVec2(c.x - px * 0.5f, c.y - px * 0.5f));
+    for (int i = 0; i < g.strokeCount; ++i) {
+        const icons::Stroke& st = g.strokes[i];
+        for (int k = 0; k < st.count; ++k)
+            dl->PathLineTo(ImVec2(o.x + st.pts[k][0] * s, o.y + st.pts[k][1] * s));
+        dl->PathStroke(col, st.closed ? ImDrawFlags_Closed : 0, th);
+    }
+    for (int i = 0; i < g.circleCount; ++i) {
+        const icons::Circle& ci = g.circles[i];
+        dl->AddCircle(ImVec2(o.x + ci.cx * s, o.y + ci.cy * s), ci.r * s, col, 20, th);
+    }
 }
 
-void IconEye(ImVec2 c, ImU32 col, bool off) {
-    cui::DL()->AddEllipse(cui::S(c), ImVec2(8, 5), col, 0.f, 24, 1.4f);
-    cui::CircleF(c, 2.2f, col);
-    if (off) cui::Line(ImVec2(c.x - 8, c.y - 6), ImVec2(c.x + 8, c.y + 6), col, 1.4f);
-}
+void IconCopy(ImVec2 c, ImU32 col)          { DrawGlyph(icons::kCopy, c, 16.f, col); }
+void IconEye(ImVec2 c, ImU32 col, bool off) { DrawGlyph(off ? icons::kEyeOff : icons::kEye, c, 16.f, col); }
 
 // The real Lucide "settings" gear, stroked from its flattened SVG outline (see tools/gen_gear.py).
 // Approximating it with a ring and radial teeth looked like a blob at this size.
@@ -90,24 +101,7 @@ void IconGear(ImVec2 c, float px, ImU32 col) {
     dl->AddCircle(ImVec2(o.x + 12.f * s, o.y + 12.f * s), gear::kHubR * s, col, 20, gear::kStroke * s);
 }
 
-// Lucide "refresh": two opposed arcs, each with an arrow head on its leading end.
-void IconRefresh(ImVec2 c, float px, ImU32 col) {
-    const float th = 1.6f, R = px * 0.32f;
-    ImDrawList* dl = cui::DL();
-    const ImVec2 s = cui::S(c);
-    dl->PathArcTo(s, R, kPi * 1.15f, kPi * 1.95f, 22); dl->PathStroke(col, 0, th);
-    dl->PathArcTo(s, R, kPi * 0.15f, kPi * 0.95f, 22); dl->PathStroke(col, 0, th);
-    auto head = [&](float ang) {
-        const float ca = std::cos(ang), sa = std::sin(ang);
-        const ImVec2 p(c.x + ca * R, c.y + sa * R);
-        const float w = px * 0.15f;
-        const ImVec2 t(p.x - sa * w * 1.6f, p.y + ca * w * 1.6f);   // along the tangent
-        dl->AddTriangleFilled(cui::S(t), cui::S(ImVec2(p.x + ca * w, p.y + sa * w)),
-                              cui::S(ImVec2(p.x - ca * w, p.y - sa * w)), col);
-    };
-    head(kPi * 1.95f);
-    head(kPi * 0.95f);
-}
+void IconRefresh(ImVec2 c, float px, ImU32 col) { DrawGlyph(icons::kRefresh, c, px, col); }
 
 std::string ClipboardText() {
     std::string out;
@@ -137,6 +131,7 @@ struct App::View {
     std::string tooltip;
     enum class Surface { Auto, Manual, Waiting, Unsupported } surface = Surface::Waiting;
     std::string currentId;           // already masked if hidden
+    bool idHidden = false;           // drives the eye / eye-off glyph, so a forced scene matches its id
     bool autoToggle = true;
     std::string autoStatus;
     std::string newId, applyLabel = "Apply spoof";
@@ -173,6 +168,7 @@ App::View App::BuildView() {
 
         std::string cur = s.applied && !s.spoofedId.empty() ? s.spoofedId : s.originalId;
         v.currentId  = cur.empty() ? std::string("reading...") : (hideId_ ? Mask(cur) : cur);
+        v.idHidden   = hideId_;
         v.autoStatus = s.sweeping ? "Sweeping memory..." : (s.statusLine.empty() ? "Ready" : s.statusLine);
         v.newId      = manualBuf_;
         v.resultText = s.resultText;
@@ -197,6 +193,7 @@ App::View App::BuildView() {
         else v.surface = manual ? View::Surface::Manual : View::Surface::Auto;
 
         v.currentId  = scene_ == Scene::Hidden ? Mask(cur) : cur;
+        v.idHidden   = scene_ == Scene::Hidden;
         v.autoStatus = scene_ == Scene::AutoApplied ? "Spoof applied to 248 copies, reconnect to use it"
                                                     : "Ready, no ID applied yet";
         v.newId      = "7f3a9c1e5b2d48e0a6c4f19b3d7e2a58";
@@ -334,16 +331,9 @@ void App::WindowControls(platform::Window& win) {
 
 // ── primary surface ──────────────────────────────────────────────────────────
 void App::PrimarySurface(const View& v) {
-    const float x = 20.f, right = WinW - 20.f, top = TitleH + 14.f;
-    float height = 174.f;                                       // Auto
-    if (v.surface == View::Surface::Manual)           height = 190.f;
-    else if (v.surface == View::Surface::Waiting)     height = 118.f;
-    else if (v.surface == View::Surface::Unsupported) height = 118.f;
-
-    cui::Rect(ImVec2(x, top), ImVec2(right, top + height), col::CardBg, 12.f);
-    cui::RectBorder(ImVec2(x, top), ImVec2(right, top + height), col::CardBorder, 12.f, 1.f);
-
-    const float ix = x + 24.f, iy = top + 18.f;
+    // No card. There is only one panel, so boxing it off from nothing just drew a border and a second
+    // background colour around the whole window's content; the content now sits on the window itself.
+    const float ix = 28.f, iy = TitleH + 24.f;
     switch (v.surface) {
         case View::Surface::Auto:        MemoryAuto(v, ix, iy); break;
         case View::Surface::Manual:      MemoryManual(v, ix, iy); break;
@@ -355,7 +345,7 @@ void App::PrimarySurface(const View& v) {
 // heading plus the Auto | Manual tab switch on the right
 void App::MemoryAuto(const View& v, float x, float top) {
     cui::Text(Font::Title, 15.f, ImVec2(x, top), col::TextName, "Device ID");
-    float tabsRight = WinW - 20.f - 24.f;
+    float tabsRight = WinW - 28.f;
     float mW = cui::Measure(Font::BodySm, 13.f, "Manual").x;
     float aW = cui::Measure(Font::BodySm, 13.f, "Auto").x;
     float manX = tabsRight - mW, divX = manX - 14.f, autX = divX - 14.f - aW;
@@ -382,7 +372,7 @@ void App::MemoryAuto(const View& v, float x, float top) {
     if (IconSlot("copyA", ImVec2(cxi, y + 6)).clicked) { ImGui::SetClipboardText(v.currentId.c_str()); SetToast("Copied ID"); }
     IconCopy(ImVec2(cxi, y + 6), col::TextDim);
     if (IconSlot("eyeA", ImVec2(cxi + 32, y + 6)).clicked) hideId_ = !hideId_;
-    IconEye(ImVec2(cxi + 32, y + 6), col::TextDim, hideId_);
+    IconEye(ImVec2(cxi + 32, y + 6), col::TextDim, v.idHidden);
 
     y += 30.f;
     // While the sweep runs the status turns lime and the link is withheld, so a click always has a
@@ -401,7 +391,7 @@ void App::MemoryAuto(const View& v, float x, float top) {
 
 void App::MemoryManual(const View& v, float x, float top) {
     cui::Text(Font::Title, 15.f, ImVec2(x, top), col::TextName, "Device ID");
-    float tabsRight = WinW - 20.f - 24.f;
+    float tabsRight = WinW - 28.f;
     float mW = cui::Measure(Font::BodySm, 13.f, "Manual").x;
     float aW = cui::Measure(Font::BodySm, 13.f, "Auto").x;
     float manX = tabsRight - mW, divX = manX - 14.f, autX = divX - 14.f - aW;
@@ -419,12 +409,12 @@ void App::MemoryManual(const View& v, float x, float top) {
     if (IconSlot("copyM", ImVec2(x + idW + 22, y + 6)).clicked) { ImGui::SetClipboardText(v.currentId.c_str()); SetToast("Copied ID"); }
     IconCopy(ImVec2(x + idW + 22, y + 6), col::TextDim);
     if (IconSlot("eyeM", ImVec2(x + idW + 54, y + 6)).clicked) hideId_ = !hideId_;
-    IconEye(ImVec2(x + idW + 54, y + 6), col::TextDim, hideId_);
+    IconEye(ImVec2(x + idW + 54, y + 6), col::TextDim, v.idHidden);
 
     y += 28.f;
     cui::Text(Font::BodySm, 13.f, ImVec2(x, y), col::TextDim, "New ID");
     y += 20.f;
-    const float fw = 400.f, fh = 40.f;
+    const float fw = 430.f, fh = 40.f;
     ImVec2 fa(x, y), fb(x + fw, y + fh);
     const bool valid = manualBuf_.size() == 32;
     cui::Rect(fa, fb, col::InsetBg, 8.f);
@@ -548,7 +538,7 @@ void App::SettingsPopover() {
 void App::DrawToast() {
     if (toast_.empty() || NowMs() > toastUntil_) { toast_.clear(); return; }
     float tw = cui::Measure(Font::Body, 14.f, toast_.c_str()).x + 32.f;
-    float x = (WinW - tw) / 2, y = WinH - 44.f;
+    float x = (WinW - tw) / 2, y = WinH - 40.f;
     cui::Rect(ImVec2(x, y), ImVec2(x + tw, y + 34), IM_COL32(0x15, 0x1a, 0x10, 0xff), 8.f);
     cui::RectBorder(ImVec2(x, y), ImVec2(x + tw, y + 34), col::InsetBorder, 8.f, 1.f);
     cui::TextBox(Font::Body, 14.f, ImVec2(x, y), ImVec2(x + tw, y + 34), col::TextBody, toast_.c_str(), 0.5f, 0.5f);
