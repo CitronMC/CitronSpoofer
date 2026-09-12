@@ -1,0 +1,496 @@
+#include "citron/spoofer.h"
+#include "citron/identity_clean.h"
+#include "citron/log.h"
+
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#include <tlhelp32.h>
+#include <wincred.h>
+
+#include <algorithm>
+#include <chrono>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <random>
+
+namespace citron::spoof {
+
+namespace {
+
+constexpr DWORD kAccessRW  = PROCESS_QUERY_INFORMATION | PROCESS_VM_READ | PROCESS_VM_WRITE | PROCESS_VM_OPERATION;
+constexpr DWORD kAccessRO  = PROCESS_QUERY_INFORMATION | PROCESS_VM_READ;
+constexpr SIZE_T kScanCap  = 128ull * 1024 * 1024;
+constexpr SIZE_T kSweepCap = 256ull * 1024 * 1024;
+
+unsigned long long NowMs() {
+    using namespace std::chrono;
+    return (unsigned long long)duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count();
+}
+
+bool IsHex(char c) {
+    return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+}
+
+// The first run of exactly-32 hex, else a dashed GUID (dashes stripped), else "" — the same shapes
+// Bedrock's device id takes on the wire and in the credential store.
+std::string ExtractId(const std::string& text) {
+    const size_t n = text.size();
+    for (size_t i = 0; i + 32 <= n; ++i) {
+        size_t j = 0;
+        while (j < 32 && IsHex(text[i + j])) ++j;
+        if (j == 32) {
+            // reject a 33rd hex char so we do not clip the middle of a longer token
+            if (i + 32 < n && IsHex(text[i + 32])) continue;
+            std::string out = text.substr(i, 32);
+            for (char& c : out) c = (char)std::tolower((unsigned char)c);
+            return out;
+        }
+    }
+    // dashed GUID 8-4-4-4-12
+    for (size_t i = 0; i + 36 <= n; ++i) {
+        bool ok = true;
+        const int dash[4] = { 8, 13, 18, 23 };
+        int d = 0;
+        for (int k = 0; k < 36 && ok; ++k) {
+            if (k == dash[d]) { ok = (text[i + k] == '-'); if (d < 3) ++d; }
+            else ok = IsHex(text[i + k]);
+        }
+        if (ok) {
+            std::string out;
+            for (int k = 0; k < 36; ++k) if (text[i + k] != '-') out += (char)std::tolower((unsigned char)text[i + k]);
+            if (out.size() == 32) return out;
+        }
+    }
+    return {};
+}
+
+HANDLE Open(unsigned long pid, DWORD access) {
+    return pid ? OpenProcess(access, FALSE, (DWORD)pid) : nullptr;
+}
+
+} // namespace
+
+std::string GenerateDeviceId() {
+    static thread_local std::mt19937_64 rng(std::random_device{}() ^ (uint64_t)NowMs());
+    static const char* hex = "0123456789abcdef";
+    std::string out(32, '0');
+    for (int i = 0; i < 32; ++i) out[i] = hex[rng() & 0xF];
+    return out;
+}
+
+std::string SanitizeDeviceId(const std::string& in) {
+    // A pasted log line or "DID: …:port" collapses to the id it contains; a half-typed id keeps its
+    // hex so the field can show "N of 32 characters".
+    std::string extracted = ExtractId(in);
+    if (!extracted.empty()) return extracted;
+    std::string hexOnly;
+    for (char c : in) if (IsHex(c)) { hexOnly += (char)std::tolower((unsigned char)c); if (hexOnly.size() == 32) break; }
+    return hexOnly;
+}
+
+bool IsValidDeviceId(const std::string& id) {
+    if (id.size() != 32) return false;
+    for (char c : id) if (!IsHex(c)) return false;
+    return true;
+}
+
+bool FindMinecraft(unsigned long& pid) {
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snap == INVALID_HANDLE_VALUE) return false;
+    PROCESSENTRY32W pe{}; pe.dwSize = sizeof(pe);
+    bool found = false;
+    if (Process32FirstW(snap, &pe)) {
+        do {
+            if (_wcsicmp(pe.szExeFile, L"Minecraft.Windows.exe") == 0) { pid = pe.th32ProcessID; found = true; break; }
+        } while (Process32NextW(snap, &pe));
+    }
+    CloseHandle(snap);
+    return found;
+}
+
+std::string ReadCredentialDeviceId() {
+    PCREDENTIALW cred = nullptr;
+    if (!CredReadW(L"Microsoft\\Xbox\\Settings\\DeviceId", CRED_TYPE_GENERIC, 0, &cred) || !cred)
+        return {};
+    std::string result;
+    if (cred->CredentialBlobSize > 0 && cred->CredentialBlob) {
+        const BYTE* blob = cred->CredentialBlob;
+        const DWORD n = cred->CredentialBlobSize;
+        // stored as UTF-16 on this key; fall back to raw bytes if that yields nothing usable
+        std::string utf16;
+        for (DWORD i = 0; i + 1 < n; i += 2) if (blob[i]) utf16 += (char)blob[i];
+        result = ExtractId(utf16);
+        if (result.empty()) {
+            std::string raw((const char*)blob, n);
+            result = ExtractId(raw);
+        }
+    }
+    CredFree(cred);
+    return result;
+}
+
+std::string DetectVersion(unsigned long pid) {
+    HANDLE h = Open(pid, PROCESS_QUERY_LIMITED_INFORMATION);
+    if (!h) h = Open(pid, kAccessRO);
+    if (!h) return {};
+    wchar_t path[MAX_PATH]; DWORD sz = MAX_PATH;
+    std::string ver;
+    if (QueryFullProcessImageNameW(h, 0, path, &sz)) {
+        DWORD dummy = 0;
+        DWORD infoSize = GetFileVersionInfoSizeW(path, &dummy);
+        if (infoSize) {
+            std::vector<BYTE> buf(infoSize);
+            if (GetFileVersionInfoW(path, 0, infoSize, buf.data())) {
+                VS_FIXEDFILEINFO* ffi = nullptr; UINT len = 0;
+                if (VerQueryValueW(buf.data(), L"\\", (void**)&ffi, &len) && ffi) {
+                    char out[48];
+                    std::snprintf(out, sizeof(out), "%u.%u.%u.%u",
+                                  HIWORD(ffi->dwFileVersionMS), LOWORD(ffi->dwFileVersionMS),
+                                  HIWORD(ffi->dwFileVersionLS), LOWORD(ffi->dwFileVersionLS));
+                    ver = out;
+                }
+            }
+        }
+    }
+    CloseHandle(h);
+    return ver;
+}
+
+// Value that follows an ASCII JSON key like "ClientId":"…", read up to the closing quote.
+static std::string JsonStringAfter(const std::string& buf, const char* key) {
+    size_t at = buf.find(key);
+    if (at == std::string::npos) return {};
+    at += std::strlen(key);
+    size_t end = buf.find('"', at);
+    if (end == std::string::npos || end - at > 128) return {};
+    return buf.substr(at, end - at);
+}
+
+MemIdentity ScanIdentity(unsigned long pid) {
+    MemIdentity id;
+    HANDLE h = Open(pid, kAccessRO);
+    if (!h) return id;
+
+    MEMORY_BASIC_INFORMATION mbi{};
+    unsigned char* addr = nullptr;
+    std::vector<char> buf;
+    while (VirtualQueryEx(h, addr, &mbi, sizeof(mbi)) == sizeof(mbi)) {
+        const SIZE_T region = mbi.RegionSize;
+        const bool readable = mbi.State == MEM_COMMIT &&
+            (mbi.Protect == PAGE_READWRITE || mbi.Protect == PAGE_EXECUTE_READWRITE || mbi.Protect == PAGE_READONLY);
+        if (readable && region <= kScanCap) {
+            buf.assign(region, 0);
+            SIZE_T got = 0;
+            if (ReadProcessMemory(h, mbi.BaseAddress, buf.data(), region, &got) && got) {
+                std::string s(buf.data(), got);
+                // the in-memory blob is "BuildVersion":"1.26.45","ClientId":"<device id>", …
+                size_t anchor = s.find("\"ClientId\":\"");
+                if (anchor != std::string::npos) {
+                    std::string cid = JsonStringAfter(s, "\"ClientId\":\"");
+                    std::string dev = ExtractId(cid);
+                    if (!dev.empty()) {
+                        id.deviceId = dev;
+                        std::string bv = JsonStringAfter(s, "\"BuildVersion\":\"");
+                        if (!bv.empty()) id.buildVersion = bv;
+                        break;
+                    }
+                }
+            }
+        }
+        unsigned char* next = (unsigned char*)mbi.BaseAddress + region;
+        if (next <= addr) break;
+        addr = next;
+    }
+    CloseHandle(h);
+    return id;
+}
+
+int CountId(unsigned long pid, const std::string& id) {
+    if (id.empty()) return 0;
+    HANDLE h = Open(pid, kAccessRO);
+    if (!h) return -1;
+    const char* needle = id.c_str();
+    const size_t nlen = id.size();
+    int count = 0;
+    MEMORY_BASIC_INFORMATION mbi{};
+    unsigned char* addr = nullptr;
+    std::vector<char> buf;
+    while (VirtualQueryEx(h, addr, &mbi, sizeof(mbi)) == sizeof(mbi)) {
+        const SIZE_T region = mbi.RegionSize;
+        const bool writable = mbi.State == MEM_COMMIT &&
+            (mbi.Protect == PAGE_READWRITE || mbi.Protect == PAGE_EXECUTE_READWRITE);
+        if (writable && region <= kSweepCap) {
+            buf.assign(region, 0);
+            SIZE_T got = 0;
+            if (ReadProcessMemory(h, mbi.BaseAddress, buf.data(), region, &got) && got >= nlen) {
+                for (size_t i = 0; i + nlen <= got; ) {
+                    if (std::memcmp(buf.data() + i, needle, nlen) == 0) { ++count; i += nlen; }
+                    else ++i;
+                }
+            }
+        }
+        unsigned char* next = (unsigned char*)mbi.BaseAddress + region;
+        if (next <= addr) break;
+        addr = next;
+    }
+    CloseHandle(h);
+    return count;
+}
+
+int SweepReplace(unsigned long pid, const std::vector<std::string>& oldIds,
+                 const std::string& newId, std::string* err) {
+    if (!IsValidDeviceId(newId)) { if (err) *err = "Generated id was not 32 hex"; return -1; }
+    HANDLE h = Open(pid, kAccessRW);
+    if (!h) { if (err) *err = "Could not attach, run as administrator"; return -1; }
+
+    // only same-length targets can be overwritten in place
+    std::vector<std::string> targets;
+    for (const auto& id : oldIds)
+        if (id.size() == newId.size() && id != newId) targets.push_back(id);
+    if (targets.empty()) { CloseHandle(h); return 0; }
+
+    const size_t nlen = newId.size();
+    int written = 0;
+    MEMORY_BASIC_INFORMATION mbi{};
+    unsigned char* addr = nullptr;
+    std::vector<char> buf;
+    while (VirtualQueryEx(h, addr, &mbi, sizeof(mbi)) == sizeof(mbi)) {
+        const SIZE_T region = mbi.RegionSize;
+        const bool writable = mbi.State == MEM_COMMIT &&
+            (mbi.Protect == PAGE_READWRITE || mbi.Protect == PAGE_EXECUTE_READWRITE);
+        if (writable && region <= kSweepCap) {
+            buf.assign(region, 0);
+            SIZE_T got = 0;
+            if (ReadProcessMemory(h, mbi.BaseAddress, buf.data(), region, &got) && got >= nlen) {
+                for (const auto& t : targets) {
+                    for (size_t i = 0; i + nlen <= got; ) {
+                        if (std::memcmp(buf.data() + i, t.c_str(), nlen) == 0) {
+                            void* dst = (unsigned char*)mbi.BaseAddress + i;
+                            SIZE_T wrote = 0;
+                            if (WriteProcessMemory(h, dst, newId.c_str(), nlen, &wrote) && wrote == nlen) ++written;
+                            i += nlen;
+                        } else ++i;
+                    }
+                }
+            }
+        }
+        unsigned char* next = (unsigned char*)mbi.BaseAddress + region;
+        if (next <= addr) break;
+        addr = next;
+    }
+    CloseHandle(h);
+    return written;
+}
+
+bool IsSupported(const std::string& version) {
+    if (version.empty()) return true;   // unknown version: do not block a generic string sweep
+    int p[4] = { 0, 0, 0, 0 };
+    std::sscanf(version.c_str(), "%d.%d.%d.%d", &p[0], &p[1], &p[2], &p[3]);
+    // ceiling: anything up to and including 1.26.x is known-good; 1.27+ is flagged for an update.
+    const int ceil[4] = { 1, 26, 999, 999 };
+    for (int i = 0; i < 4; ++i) {
+        if (p[i] < ceil[i]) return true;
+        if (p[i] > ceil[i]) return false;
+    }
+    return true;
+}
+
+// ── Engine ───────────────────────────────────────────────────────────────────
+
+void Engine::Start() {
+    if (run_.exchange(true)) return;
+    thread_ = std::thread(&Engine::Worker, this);
+}
+
+void Engine::Stop() {
+    if (!run_.exchange(false)) return;
+    cv_.notify_all();
+    if (thread_.joinable()) thread_.join();
+}
+
+Snapshot Engine::Get() {
+    std::lock_guard<std::mutex> g(mx_);
+    return snap_;
+}
+
+void Engine::SpoofNow() {
+    { std::lock_guard<std::mutex> g(mx_); queue_.push_back({ Act::SpoofNow, {} }); }
+    cv_.notify_all();
+}
+
+void Engine::ApplyManual(const std::string& id) {
+    { std::lock_guard<std::mutex> g(mx_); queue_.push_back({ Act::ApplyManual, SanitizeDeviceId(id) }); }
+    cv_.notify_all();
+}
+
+void Engine::SetAutoJoin(bool on) { autoJoin_.store(on); }
+
+void Engine::DoSweep(const std::string& newId, bool manual) {
+    unsigned long pid;
+    { std::lock_guard<std::mutex> g(mx_); pid = snap_.pid; snap_.sweeping = true; }
+
+    // gather every id worth overwriting: the real one, the last spoof, and any seen before
+    std::vector<std::string> targets = knownIds_;
+    std::string err;
+    int n = SweepReplace(pid, targets, newId, &err);
+
+    std::lock_guard<std::mutex> g(mx_);
+    snap_.sweeping = false;
+    if (n < 0) {
+        snap_.error = err;
+        snap_.resultText = err;
+        snap_.resultWarn = true;
+        return;
+    }
+    snap_.spoofedId = newId;
+    if (std::find(knownIds_.begin(), knownIds_.end(), newId) == knownIds_.end()) knownIds_.push_back(newId);
+    snap_.lastMatches = n;
+    snap_.applied = true;
+    snap_.error.clear();
+    if (n == 0) {
+        snap_.resultText = "Current ID not found in memory";
+        snap_.resultWarn = true;
+    } else {
+        snap_.resultText = "Spoof applied, reconnect to use it";
+        snap_.resultWarn = false;
+    }
+    lastAutoSweepMs_ = NowMs();
+    Log("[spoof] swept %d copies -> %s (%s)", n, newId.c_str(), manual ? "manual" : "auto");
+}
+
+void Engine::Refresh() {
+    unsigned long pid = 0;
+    if (!FindMinecraft(pid)) {
+        std::lock_guard<std::mutex> g(mx_);
+        snap_ = Snapshot{};              // NotRunning; forget session state
+        knownIds_.clear();
+        return;
+    }
+
+    std::string version = DetectVersion(pid);
+    const bool supported = IsSupported(version);
+
+    // can we open for writing?
+    HANDLE test = Open(pid, kAccessRW);
+    const bool canWrite = test != nullptr;
+    if (test) CloseHandle(test);
+
+    std::string original, buildVer;
+    {
+        std::lock_guard<std::mutex> g(mx_);
+        original = snap_.originalId;
+    }
+    if (original.empty()) {
+        original = ReadCredentialDeviceId();
+        if (original.empty()) {
+            MemIdentity mem = ScanIdentity(pid);
+            original = mem.deviceId;
+            buildVer = mem.buildVersion;
+        }
+    }
+
+    std::lock_guard<std::mutex> g(mx_);
+    const bool wasRunning = snap_.attach != Attach::NotRunning;
+    snap_.pid = pid;
+    if (!version.empty()) snap_.version = version;
+    else if (!buildVer.empty() && snap_.version.empty()) snap_.version = buildVer;
+    if (!original.empty()) {
+        snap_.originalId = original;
+        if (std::find(knownIds_.begin(), knownIds_.end(), original) == knownIds_.end())
+            knownIds_.push_back(original);
+    }
+    if (!wasRunning) { snap_.applied = false; snap_.spoofedId.clear(); snap_.lastMatches = -1; }
+
+    if (!canWrite)        { snap_.attach = Attach::NoAccess;    snap_.error = "Could not attach, run as administrator"; }
+    else if (!supported)  { snap_.attach = Attach::Unsupported; snap_.error.clear(); }
+    else                  { snap_.attach = Attach::Ready;       snap_.error.clear(); }
+
+    // status line (auto mode)
+    if (snap_.attach == Attach::Ready) {
+        if (snap_.applied) snap_.statusLine = "Spoof applied, reconnect to use it";
+        else if (autoJoin_.load()) snap_.statusLine = "Ready, next spoof on server join";
+        else snap_.statusLine = "Ready";
+    } else {
+        snap_.statusLine.clear();
+    }
+}
+
+void Engine::Worker() {
+    while (run_.load()) {
+        // 1. drain queued UI actions
+        std::vector<Action> todo;
+        {
+            std::lock_guard<std::mutex> g(mx_);
+            todo.swap(queue_);
+        }
+        for (const auto& a : todo) {
+            if (a.kind == Act::SpoofNow)     DoSweep(GenerateDeviceId(), false);
+            else if (a.kind == Act::ApplyManual && IsValidDeviceId(a.arg)) DoSweep(a.arg, true);
+        }
+
+        // 2. refresh live state
+        Refresh();
+
+        // 3. auto keep-applied: once a spoof is live, a server join rebuilds the ORIGINAL id in
+        //    memory. When those copies reappear, re-roll and re-sweep so every join gets a new id.
+        bool ready, applied, autoOn; unsigned long pid; std::string original, spoofed;
+        {
+            std::lock_guard<std::mutex> g(mx_);
+            ready = snap_.attach == Attach::Ready; applied = snap_.applied;
+            pid = snap_.pid; original = snap_.originalId; spoofed = snap_.spoofedId;
+        }
+        autoOn = autoJoin_.load();
+        if (ready && applied && autoOn && !original.empty() && (NowMs() - lastAutoSweepMs_) > 2000) {
+            int back = CountId(pid, original);
+            if (back > 0) DoSweep(GenerateDeviceId(), false);   // a join brought the real id back
+            else { std::lock_guard<std::mutex> g(mx_); lastAutoSweepMs_ = NowMs(); }
+        }
+
+        // 4. sleep, wake early on a new action
+        std::unique_lock<std::mutex> lk(mx_);
+        cv_.wait_for(lk, std::chrono::milliseconds(500), [&]{ return !queue_.empty() || !run_.load(); });
+    }
+}
+
+Engine::ProbeResult Engine::Probe(bool doSpoof) {
+    ProbeResult r;
+    unsigned long pid = 0;
+    r.dataRoots = (int)identity::FindDataRoots().size();
+    r.identityFiles = identity::CountIdentityFiles();
+    if (!FindMinecraft(pid)) return r;
+    r.running = true;
+
+    HANDLE test = Open(pid, kAccessRW);
+    r.canWrite = test != nullptr;
+    if (test) CloseHandle(test);
+    r.attached = Open(pid, kAccessRO) != nullptr;
+    if (r.attached) { HANDLE t = Open(pid, kAccessRO); if (t) CloseHandle(t); }
+
+    r.version = DetectVersion(pid);
+    r.supported = IsSupported(r.version);
+    r.credentialId = ReadCredentialDeviceId();
+    MemIdentity mem = ScanIdentity(pid);
+    r.scannedId = mem.deviceId;
+    if (r.version.empty() && !mem.buildVersion.empty()) r.version = mem.buildVersion;
+
+    const std::string original = !r.credentialId.empty() ? r.credentialId : r.scannedId;
+    if (!original.empty()) r.matchesBefore = CountId(pid, original);
+
+    if (doSpoof && !original.empty()) {
+        std::string newId = GenerateDeviceId();
+        std::string err;
+        int n = SweepReplace(pid, { original }, newId, &err);
+        r.error = err;
+        if (n >= 0) {
+            r.spoofedId = newId;
+            r.matchesAfterOld = CountId(pid, original);
+            r.matchesAfterNew = CountId(pid, newId);
+        }
+    }
+    return r;
+}
+
+} // namespace citron::spoof

@@ -1,0 +1,15 @@
+/build/
+/dist/
+/shots/
+*.o
+*.obj
+*.exe
+*.pdb
+*.ilk
+*.bmp
+imgui.ini
+*.log
+__pycache__/
+*.pyc
+.claude/
+.mcp.json*

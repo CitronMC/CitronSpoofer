@@ -1,0 +1,105 @@
+// Citron Spoofer — device-id engine.
+//
+// Fully EXTERNAL (no injection): it attaches to Minecraft.Windows.exe with OpenProcess and rewrites
+// every copy of the device id in the game's writable memory. Bedrock derives the device id at runtime
+// and caches ~hundreds of copies, and the login reads one of those copies, so replacing a single
+// member is not enough — the sweep overwrites all of them (proven on the wire). The persistent half
+// (clientId.txt and cached tracking files) is handled by citron::identity.
+#pragma once
+#include <atomic>
+#include <condition_variable>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <vector>
+
+namespace citron::spoof {
+
+// ── pure helpers (no process state; unit-testable) ───────────────────────────
+std::string GenerateDeviceId();                        // 32 lowercase hex chars
+std::string SanitizeDeviceId(const std::string& in);   // strip "DID:", dashes, non-hex; lower; cap 32
+bool        IsValidDeviceId(const std::string& id);    // exactly 32 hex chars
+
+// ── process / memory (each opens its own handle) ─────────────────────────────
+bool        FindMinecraft(unsigned long& pid);         // first Minecraft.Windows.exe, false if none
+std::string ReadCredentialDeviceId();                  // CredReadW Microsoft\Xbox\Settings\DeviceId
+
+// Identity read from the running game's memory: the device id (the "ClientId" value in the in-memory
+// "BuildVersion":"…","ClientId":"…" blob) and the build version string. Either may be empty.
+struct MemIdentity { std::string deviceId; std::string buildVersion; };
+MemIdentity ScanIdentity(unsigned long pid);
+
+std::string DetectVersion(unsigned long pid);          // exe file version "a.b.c.d", or ""
+int         CountId(unsigned long pid, const std::string& id);   // read-only: copies of `id` in memory
+// Overwrite every occurrence of any `oldIds` with `newId` (same length). Returns copies written,
+// or -1 if the process could not be opened for writing. `err` gets a short reason on failure.
+int         SweepReplace(unsigned long pid, const std::vector<std::string>& oldIds,
+                         const std::string& newId, std::string* err = nullptr);
+
+// Is `version` (a.b.c.d) within the range this build knows how to spoof? Empty = treat as supported.
+bool        IsSupported(const std::string& version);
+
+// ── live attach state, published to the UI ───────────────────────────────────
+enum class Attach { NotRunning, NoAccess, Unsupported, Ready };
+
+struct Snapshot {
+    Attach        attach     = Attach::NotRunning;
+    unsigned long pid        = 0;
+    std::string   version;                 // "1.26.45.01" or ""
+    std::string   originalId;              // the machine's real device id (cred or memory), or ""
+    std::string   spoofedId;               // the id currently written this session, or ""
+    bool          applied    = false;      // a spoof has been written since attach
+    bool          sweeping   = false;      // a sweep is in progress (UI shows a busy button)
+    int           lastMatches = -1;        // copies written by the last sweep (-1 = none yet)
+    std::string   statusLine;              // auto-mode status ("Ready · Next spoof on server join")
+    std::string   resultText;              // manual-mode result ("Spoof applied · Reconnect to use it")
+    bool          resultWarn = false;      // result is a warning (amber), e.g. zero matches
+    std::string   error;                   // "Could not attach, run as administrator" etc
+};
+
+// Background engine: a worker thread owns every OpenProcess/sweep so the UI never blocks. The UI polls
+// Get() each frame and calls the action methods, which queue onto the worker.
+class Engine {
+public:
+    void Start();
+    void Stop();
+    Snapshot Get();
+
+    void SpoofNow();                          // roll a fresh id + sweep
+    void ApplyManual(const std::string& id);  // sweep with a specific id (sanitized here)
+    void SetAutoJoin(bool on);                // keep the spoof applied across server joins
+    bool AutoJoin() const { return autoJoin_.load(); }
+
+    // Synchronous headless probe (see --probe). Read-only unless doSpoof.
+    struct ProbeResult {
+        bool running = false, attached = false, canWrite = false, supported = true;
+        std::string version, credentialId, scannedId, spoofedId, error;
+        int matchesBefore = -1, matchesAfterOld = -1, matchesAfterNew = -1;
+        int dataRoots = 0, identityFiles = 0;
+    };
+    ProbeResult Probe(bool doSpoof);
+
+private:
+    enum class Act { SpoofNow, ApplyManual };
+    struct Action { Act kind; std::string arg; };
+
+    void Worker();
+    void Refresh();                           // recompute snapshot from live process state
+    void DoSweep(const std::string& newId, bool manual);
+
+    std::thread       thread_;
+    std::atomic<bool> run_{false};
+    std::atomic<bool> autoJoin_{false};
+
+    std::mutex              mx_;              // guards snap_ and queue_
+    std::condition_variable cv_;
+    Snapshot                snap_;
+    std::vector<Action>     queue_;
+
+    // known ids to hunt for (real id from cred/memory + any previous spoof), so a re-sweep after a
+    // server join catches copies the game rebuilt.
+    std::vector<std::string> knownIds_;
+    unsigned long long lastAutoSweepMs_ = 0;
+};
+
+} // namespace citron::spoof

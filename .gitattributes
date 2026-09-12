@@ -1,0 +1,18 @@
+* text=auto
+
+*.cpp text eol=crlf
+*.h text eol=crlf
+*.rc text eol=crlf
+
+*.sh text eol=lf
+*.md text eol=lf
+*.txt text eol=lf
+*.py text eol=lf
+CMakeLists.txt text eol=lf
+.gitignore text eol=lf
+.gitattributes text eol=lf
+include/citron/version.h text eol=lf
+
+*.ico binary
+*.png binary
+*.ttf binary
