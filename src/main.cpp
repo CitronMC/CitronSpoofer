@@ -205,6 +205,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
     win.onFrame  = RenderResizeFrame;
 
     if (const char* sc = std::strstr(cmd, "--scene=")) app.SetScene(ParseScene(sc + 8));
+    if (std::strstr(cmd, "--roots-open")) app.OpenRoots();
 
     auto ensureFontDensity = [&win] {
         if (win.inSizeMove) return;

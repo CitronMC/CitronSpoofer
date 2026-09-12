@@ -67,6 +67,25 @@ std::string ExtractId(const std::string& text) {
     return {};
 }
 
+// Find `needle` in `hay` starting at `from`, or npos.
+//
+// memchr first, memcmp only at candidates. The obvious loop (memcmp at every byte offset) costs a
+// call per byte, which over a process's worth of committed memory is billions of calls and made a
+// single sweep take about four seconds. The device id's first byte is one of 16 hex characters, so
+// memchr (SIMD in the CRT) skips ~94% of positions at memory bandwidth.
+size_t FindBytes(const char* hay, size_t hayLen, const char* needle, size_t nLen, size_t from) {
+    if (nLen == 0 || hayLen < nLen) return (size_t)-1;
+    const size_t last = hayLen - nLen;
+    for (size_t i = from; i <= last; ) {
+        const void* hit = std::memchr(hay + i, (unsigned char)needle[0], last - i + 1);
+        if (!hit) return (size_t)-1;
+        const size_t at = (const char*)hit - hay;
+        if (std::memcmp(hay + at, needle, nLen) == 0) return at;
+        i = at + 1;
+    }
+    return (size_t)-1;
+}
+
 HANDLE Open(unsigned long pid, DWORD access) {
     return pid ? OpenProcess(access, FALSE, (DWORD)pid) : nullptr;
 }
@@ -182,15 +201,20 @@ MemIdentity ScanIdentity(unsigned long pid) {
         const bool readable = mbi.State == MEM_COMMIT &&
             (mbi.Protect == PAGE_READWRITE || mbi.Protect == PAGE_EXECUTE_READWRITE || mbi.Protect == PAGE_READONLY);
         if (readable && region <= kScanCap) {
-            buf.assign(region, 0);
+            if (buf.size() < region) buf.resize(region);   // grow only: re-zeroing up to 256 MB per
+                                                           // region was most of the sweep's cost
             SIZE_T got = 0;
             if (ReadProcessMemory(h, mbi.BaseAddress, buf.data(), region, &got) && got) {
-                std::string s(buf.data(), got);
                 // the in-memory blob is "BuildVersion":"1.26.45","ClientId":"<device id>", …
-                size_t anchor = s.find("\"ClientId\":\"");
-                if (anchor != std::string::npos) {
-                    std::string cid = JsonStringAfter(s, "\"ClientId\":\"");
-                    std::string dev = ExtractId(cid);
+                static const char kKey[] = "\"ClientId\":\"";
+                const size_t anchor = FindBytes(buf.data(), got, kKey, sizeof(kKey) - 1, 0);
+                if (anchor != (size_t)-1) {
+                    // copy only a window around the hit; materializing the whole region as a
+                    // std::string was an allocation and a memcpy of up to 128 MB per region
+                    const size_t winStart = anchor > 512 ? anchor - 512 : 0;
+                    const size_t winLen = (got - winStart) < 4096 ? (got - winStart) : 4096;
+                    const std::string s(buf.data() + winStart, winLen);
+                    std::string dev = ExtractId(JsonStringAfter(s, "\"ClientId\":\""));
                     if (!dev.empty()) {
                         id.deviceId = dev;
                         std::string bv = JsonStringAfter(s, "\"BuildVersion\":\"");
@@ -223,12 +247,15 @@ int CountId(unsigned long pid, const std::string& id) {
         const bool writable = mbi.State == MEM_COMMIT &&
             (mbi.Protect == PAGE_READWRITE || mbi.Protect == PAGE_EXECUTE_READWRITE);
         if (writable && region <= kSweepCap) {
-            buf.assign(region, 0);
+            if (buf.size() < region) buf.resize(region);   // grow only: re-zeroing up to 256 MB per
+                                                           // region was most of the sweep's cost
             SIZE_T got = 0;
             if (ReadProcessMemory(h, mbi.BaseAddress, buf.data(), region, &got) && got >= nlen) {
-                for (size_t i = 0; i + nlen <= got; ) {
-                    if (std::memcmp(buf.data() + i, needle, nlen) == 0) { ++count; i += nlen; }
-                    else ++i;
+                for (size_t i = 0; ; ) {
+                    const size_t at = FindBytes(buf.data(), got, needle, nlen, i);
+                    if (at == (size_t)-1) break;
+                    ++count;
+                    i = at + nlen;
                 }
             }
         }
@@ -262,17 +289,18 @@ int SweepReplace(unsigned long pid, const std::vector<std::string>& oldIds,
         const bool writable = mbi.State == MEM_COMMIT &&
             (mbi.Protect == PAGE_READWRITE || mbi.Protect == PAGE_EXECUTE_READWRITE);
         if (writable && region <= kSweepCap) {
-            buf.assign(region, 0);
+            if (buf.size() < region) buf.resize(region);   // grow only: re-zeroing up to 256 MB per
+                                                           // region was most of the sweep's cost
             SIZE_T got = 0;
             if (ReadProcessMemory(h, mbi.BaseAddress, buf.data(), region, &got) && got >= nlen) {
                 for (const auto& t : targets) {
-                    for (size_t i = 0; i + nlen <= got; ) {
-                        if (std::memcmp(buf.data() + i, t.c_str(), nlen) == 0) {
-                            void* dst = (unsigned char*)mbi.BaseAddress + i;
-                            SIZE_T wrote = 0;
-                            if (WriteProcessMemory(h, dst, newId.c_str(), nlen, &wrote) && wrote == nlen) ++written;
-                            i += nlen;
-                        } else ++i;
+                    for (size_t i = 0; ; ) {
+                        const size_t at = FindBytes(buf.data(), got, t.c_str(), nlen, i);
+                        if (at == (size_t)-1) break;
+                        void* dst = (unsigned char*)mbi.BaseAddress + at;
+                        SIZE_T wrote = 0;
+                        if (WriteProcessMemory(h, dst, newId.c_str(), nlen, &wrote) && wrote == nlen) ++written;
+                        i = at + nlen;
                     }
                 }
             }
@@ -351,7 +379,9 @@ void Engine::DoSweep(const std::string& newId, bool manual) {
         snap_.resultText = "Current ID not found in memory";
         snap_.resultWarn = true;
     } else {
-        snap_.resultText = "Spoof applied, reconnect to use it";
+        char line[96];
+        std::snprintf(line, sizeof(line), "Spoof applied to %d copies, reconnect to use it", n);
+        snap_.resultText = line;
         snap_.resultWarn = false;
     }
     lastAutoSweepMs_ = NowMs();
@@ -407,7 +437,11 @@ void Engine::Refresh() {
 
     // status line (auto mode)
     if (snap_.attach == Attach::Ready) {
-        if (snap_.applied) snap_.statusLine = "Spoof applied, reconnect to use it";
+        if (snap_.applied) {
+            char line[96];
+            std::snprintf(line, sizeof(line), "Spoof applied to %d copies, reconnect to use it", snap_.lastMatches);
+            snap_.statusLine = line;
+        }
         else if (autoJoin_.load()) snap_.statusLine = "Ready, next spoof on server join";
         else snap_.statusLine = "Ready";
     } else {
@@ -440,7 +474,7 @@ void Engine::Worker() {
             pid = snap_.pid; original = snap_.originalId; spoofed = snap_.spoofedId;
         }
         autoOn = autoJoin_.load();
-        if (ready && applied && autoOn && !original.empty() && (NowMs() - lastAutoSweepMs_) > 2000) {
+        if (ready && applied && autoOn && !original.empty() && (NowMs() - lastAutoSweepMs_) > 5000) {
             int back = CountId(pid, original);
             if (back > 0) DoSweep(GenerateDeviceId(), false);   // a join brought the real id back
             else { std::lock_guard<std::mutex> g(mx_); lastAutoSweepMs_ = NowMs(); }

@@ -26,6 +26,7 @@ public:
     void Shutdown();
     void Render(platform::Window& win);
     void SetScene(Scene s) { scene_ = s; }   // --scene=<name>
+    void OpenRoots() { rootsOpen_ = true; }  // --roots-open: list the REAL data roots in a headless shot
 
 private:
     spoof::Engine engine_;
@@ -68,7 +69,7 @@ private:
     void PrimarySurface(const View& v);
     void MemoryAuto(const View& v, float x, float top);
     void MemoryManual(const View& v, float x, float top);
-    void DiskIdentity(const View& v, float x, float top);
+    void DiskIdentity(const View& v, float x, float top, float cardBottom);
     void UnsupportedCard(const View& v, float x, float top);
     void Footer(const View& v);
     void SettingsPopover();

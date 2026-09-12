@@ -178,7 +178,7 @@ App::View App::BuildView() {
 
         std::string cur = s.applied && !s.spoofedId.empty() ? s.spoofedId : s.originalId;
         v.currentId = cur.empty() ? std::string("reading...") : (hideId_ ? Mask(cur) : cur);
-        v.autoStatus = s.statusLine.empty() ? "Ready" : s.statusLine;
+        v.autoStatus = s.sweeping ? "Sweeping memory..." : (s.statusLine.empty() ? "Ready" : s.statusLine);
         v.autoStatusWarn = false;
         v.newId = manualBuf_;
         v.resultText = s.resultText;
@@ -215,7 +215,7 @@ App::View App::BuildView() {
         v.rootsOpen = scene_ == Scene::Roots;
         v.settingsOpen = scene_ == Scene::Settings;
         v.confirmOpen = scene_ == Scene::Confirm;
-        v.versions = 7; v.files = 35;
+        v.versions = 9; v.files = 35;
         v.roots = {
             { "1.26.45.01", "4431683683351890902",  "...\\installations\\1.26.45.01\\...\\com.mojang", 5 },
             { "1.26.30.02", "-5364101760117678",     "...\\installations\\1.26.30.02\\...\\com.mojang", 5 },
@@ -223,8 +223,12 @@ App::View App::BuildView() {
             { "1.25.60.03", "-1918307461552260819",  "...\\installations\\1.25.60.03\\...\\com.mojang", 5 },
             { "1.24.80.02", "6640052341981116015",  "...\\installations\\1.24.80.02\\...\\com.mojang", 5 },
             { "1.24.51.01", "-7702258413095540967",  "...\\installations\\1.24.51.01\\...\\com.mojang", 5 },
+            { "1.24.10.03", "3310774265518840193",  "...\\installations\\1.24.10.03\\...\\com.mojang", 5 },
+            { "1.23.93.01", "-4471029558123094771",  "...\\installations\\1.23.93.01\\...\\com.mojang", 5 },
             { "Store",      "2290176440318367593",  "...\\Microsoft.MinecraftUWP...\\com.mojang", 5 },
         };
+        // Deliberately more roots than the card can show: this fixture exists to exercise the
+        // overflow path ("+N more"), which is the case that produced the clipped, overlapping row.
         v.showDiskRow = v.running;
         v.showMemoryRow = closed && !v.rootsOpen;
         v.rootsOpen = v.rootsOpen;
@@ -362,7 +366,17 @@ void App::PrimarySurface(const View& v) {
     const float x = 20.f, right = WinW - 20.f, top = TitleH + 14.f;
     float height = 190.f;
     if (v.surface == View::Surface::Manual)  height = 214.f;
-    else if (v.surface == View::Surface::Disk) height = v.rootsOpen ? 300.f : 196.f;
+    else if (v.surface == View::Surface::Disk) {
+        // Grow the card to fit the roots it actually has, then clamp to the window. A fixed height cut
+        // the list mid-row and let the Delete button sit on top of the last one.
+        height = 196.f;
+        if (v.rootsOpen) {
+            height = 140.f + (float)v.roots.size() * 21.f + 74.f;
+            const float maxH = WinH - 14.f - top;
+            if (height > maxH) height = maxH;
+            if (height < 196.f) height = 196.f;
+        }
+    }
     else if (v.surface == View::Surface::Unsupported) height = 150.f;
 
     cui::Rect(ImVec2(x, top), ImVec2(right, top + height), col::CardBg, 12.f);
@@ -372,7 +386,7 @@ void App::PrimarySurface(const View& v) {
     switch (v.surface) {
         case View::Surface::Auto:        MemoryAuto(v, ix, iy); break;
         case View::Surface::Manual:      MemoryManual(v, ix, iy); break;
-        case View::Surface::Disk:        DiskIdentity(v, ix, iy); break;
+        case View::Surface::Disk:        DiskIdentity(v, ix, iy, top + height); break;
         case View::Surface::Unsupported: UnsupportedCard(v, ix, iy); break;
     }
 }
@@ -411,12 +425,17 @@ void App::MemoryAuto(const View& v, float x, float top) {
     IconEye(ImVec2(cxi + 32, y + 6), col::TextDim, hideId_);
 
     y += 30.f;
-    cui::Text(Font::Body, 14.f, ImVec2(x, y), v.autoStatusWarn ? kAmber : col::TextDim, v.autoStatus.c_str());
+    // While the sweep runs the status line turns lime and the link disappears, so a click always has
+    // a visible consequence. The finished line carries the copy count, which is the actual proof.
+    cui::Text(Font::Body, 14.f, ImVec2(x, y), v.autoStatusWarn ? kAmber : (v.sweeping ? Accent() : col::TextDim),
+              v.autoStatus.c_str());
     float sW = cui::Measure(Font::Body, 14.f, v.autoStatus.c_str()).x;
-    cui::Hit sn = cui::Item("spoofNow", ImVec2(x + sW + 16, y - 2), ImVec2(x + sW + 16 + 70, y + 18));
-    cui::Text(Font::BodySm, 13.f, ImVec2(x + sW + 16, y + 1), col::TextMute, "Spoof now");
-    cui::Line(ImVec2(x + sW + 16, y + 17), ImVec2(x + sW + 16 + cui::Measure(Font::BodySm, 13.f, "Spoof now").x, y + 17), IM_COL32(0x9a,0xa2,0x88,0x66), 1.f);
-    if (sn.clicked) { engine_.SpoofNow(); SetToast("Spoofing..."); }
+    if (!v.sweeping) {
+        cui::Hit sn = cui::Item("spoofNow", ImVec2(x + sW + 16, y - 2), ImVec2(x + sW + 16 + 70, y + 18));
+        cui::Text(Font::BodySm, 13.f, ImVec2(x + sW + 16, y + 1), sn.hovered ? col::TextBody : col::TextMute, "Spoof now");
+        cui::Line(ImVec2(x + sW + 16, y + 17), ImVec2(x + sW + 16 + cui::Measure(Font::BodySm, 13.f, "Spoof now").x, y + 17), IM_COL32(0x9a,0xa2,0x88,0x66), 1.f);
+        if (sn.clicked) { engine_.SpoofNow(); SetToast("Sweeping memory..."); }
+    }
 }
 
 void App::MemoryManual(const View& v, float x, float top) {
@@ -499,7 +518,7 @@ void App::MemoryManual(const View& v, float x, float top) {
     }
 }
 
-void App::DiskIdentity(const View& v, float x, float top) {
+void App::DiskIdentity(const View& v, float x, float top, float cardBottom) {
     cui::Text(Font::Title, 15.f, ImVec2(x, top), col::TextName, "Disk identity");
     float y = top + 26.f;
     char vs[48]; std::snprintf(vs, sizeof(vs), "%d Minecraft version%s", v.versions, v.versions == 1 ? "" : "s");
@@ -524,28 +543,40 @@ void App::DiskIdentity(const View& v, float x, float top) {
 
     if (v.rootsOpen) {
         y += 22.f;
-        float listBot = top + 300.f - 78.f;
-        cui::PushClip(ImVec2(x - 4, y), ImVec2(WinW - 24, listBot));
+        // Draw only rows that fit ENTIRELY. Clipping mid-row is what produced the half-drawn root
+        // sitting under the Delete button; a "+N more" line tells the truth instead.
+        const float rowH = 21.f;
+        const float listBot = cardBottom - 74.f;
+        int maxRows = (int)((listBot - y) / rowH);
+        if (maxRows < 0) maxRows = 0;
+        int shown = (int)v.roots.size();
+        const bool more = shown > maxRows;
+        if (more) shown = maxRows > 0 ? maxRows - 1 : 0;   // keep one line free for the note
         float ry = y;
-        int i = 0;
-        for (const auto& r : v.roots) {
-            if (ry > listBot) break;
+        for (int i = 0; i < shown; ++i) {
+            const auto& r = v.roots[(size_t)i];
             ImU32 vc = (i == 0) ? col::TextInput : col::TextMute;
             cui::Text(Font::Mono, 13.f, ImVec2(x, ry), vc, r.version.c_str());
             cui::Text(Font::Mono, 13.f, ImVec2(x + 92, ry), col::TextBody, r.clientId.empty() ? "-" : r.clientId.c_str());
             cui::Text(Font::Mono, 12.f, ImVec2(x + 282, ry + 1), col::TextFaint, ShortPath(r.path).c_str());
-            ry += 21.f; ++i;
+            ry += rowH;
         }
-        cui::PopClip();
-        y = top + 300.f - 52.f;
+        if (more) {
+            char note[48]; std::snprintf(note, sizeof(note), "+%d more", (int)v.roots.size() - shown);
+            cui::Text(Font::Mono, 12.f, ImVec2(x, ry + 1), col::TextFaint, note);
+        }
+        y = cardBottom - 62.f;
     } else {
         y += 30.f;
     }
 
     char del[32]; std::snprintf(del, sizeof(del), "Delete %d files", v.files);
-    if (Button("deleteBtn", ImVec2(x, y), 158.f, 42.f, cleanBusy_ ? "Cleaning" : del, cleanBusy_ ? Btn::Busy : Btn::Danger) && !cleanBusy_)
+    const bool nothing = v.files <= 0;
+    const Btn kind = cleanBusy_ ? Btn::Busy : (nothing ? Btn::Disabled : Btn::Danger);
+    if (Button("deleteBtn", ImVec2(x, y), 158.f, 42.f, cleanBusy_ ? "Cleaning" : del, kind) && !cleanBusy_ && !nothing)
         confirmOpen_ = true;
-    cui::Text(Font::Body, 14.f, ImVec2(x + 176, y + 12), col::TextDim, "Start Minecraft after cleanup");
+    cui::Text(Font::Body, 14.f, ImVec2(x + 176, y + 12), col::TextDim,
+              nothing ? "No identity files to remove" : "Start Minecraft after cleanup");
 }
 
 void App::UnsupportedCard(const View& v, float x, float top) {
