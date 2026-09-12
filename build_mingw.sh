@@ -29,7 +29,7 @@ IMGUI_SRC="$IMGUI/imgui.cpp $IMGUI/imgui_draw.cpp $IMGUI/imgui_tables.cpp $IMGUI
 $IMGUI/backends/imgui_impl_win32.cpp $IMGUI/backends/imgui_impl_dx11.cpp"
 
 APP_SRC="src/main.cpp src/platform_win32_dx11.cpp src/theme.cpp src/widgets.cpp src/model.cpp \
-src/logo.cpp src/app.cpp src/spoofer.cpp src/identity_clean.cpp"
+src/logo.cpp src/app.cpp src/spoofer.cpp"
 
 set +e
 OBJS=""; FAIL=0

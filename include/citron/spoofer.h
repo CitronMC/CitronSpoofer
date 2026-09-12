@@ -83,7 +83,6 @@ public:
         bool running = false, attached = false, canWrite = false, supported = true;
         std::string version, credentialId, scannedId, spoofedId, error;
         int matchesBefore = -1, matchesAfterOld = -1, matchesAfterNew = -1;
-        int dataRoots = 0, identityFiles = 0;
     };
     ProbeResult Probe(bool doSpoof);
 

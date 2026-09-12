@@ -5,7 +5,6 @@
 #include "citron/log.h"
 #include "citron/paths.h"
 #include "citron/spoofer.h"
-#include "citron/identity_clean.h"
 #include "imgui.h"
 #include "backends/imgui_impl_win32.h"
 #include "backends/imgui_impl_dx11.h"
@@ -102,8 +101,8 @@ Scene ParseScene(const char* v) {
     struct { const char* n; Scene s; } map[] = {
         {"auto", Scene::Auto}, {"autoApplied", Scene::AutoApplied}, {"hover", Scene::Hover},
         {"manual", Scene::Manual}, {"manualApplied", Scene::ManualApplied}, {"zero", Scene::Zero},
-        {"hidden", Scene::Hidden}, {"closed", Scene::Closed}, {"roots", Scene::Roots},
-        {"confirm", Scene::Confirm}, {"unsupported", Scene::Unsupported}, {"settings", Scene::Settings},
+        {"hidden", Scene::Hidden}, {"waiting", Scene::Waiting},
+        {"unsupported", Scene::Unsupported}, {"settings", Scene::Settings},
     };
     for (auto& e : map) if (!std::strncmp(v, e.n, std::strlen(e.n)) &&
                             (v[std::strlen(e.n)] == 0 || v[std::strlen(e.n)] == ' ')) return e.s;
@@ -128,13 +127,11 @@ int RunProbe(bool doSpoof) {
         "  \"spoofedId\": \"%s\",\n"
         "  \"matchesAfterOld\": %d,\n"
         "  \"matchesAfterNew\": %d,\n"
-        "  \"dataRoots\": %d,\n"
-        "  \"identityFiles\": %d,\n"
         "  \"error\": \"%s\"\n"
         "}\n",
         r.running?"true":"false", r.attached?"true":"false", r.canWrite?"true":"false", r.supported?"true":"false",
         r.version.c_str(), r.credentialId.c_str(), r.scannedId.c_str(), r.matchesBefore,
-        r.spoofedId.c_str(), r.matchesAfterOld, r.matchesAfterNew, r.dataRoots, r.identityFiles, r.error.c_str());
+        r.spoofedId.c_str(), r.matchesAfterOld, r.matchesAfterNew, r.error.c_str());
     const std::string path = paths::DataDir() + "spoofer-probe.json";
     if (FILE* f = std::fopen(path.c_str(), "w")) { std::fputs(buf, f); std::fclose(f); }
     if (AttachConsole(ATTACH_PARENT_PROCESS) || AllocConsole()) {
@@ -243,7 +240,6 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
     win.onFrame  = RenderResizeFrame;
 
     if (const char* sc = std::strstr(cmd, "--scene=")) app.SetScene(ParseScene(sc + 8));
-    if (std::strstr(cmd, "--roots-open")) app.OpenRoots();
 
     auto ensureFontDensity = [&win] {
         if (win.inSizeMove) return;

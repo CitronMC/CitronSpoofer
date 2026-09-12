@@ -1,5 +1,4 @@
 #include "citron/spoofer.h"
-#include "citron/identity_clean.h"
 #include "citron/log.h"
 
 #ifndef WIN32_LEAN_AND_MEAN
@@ -556,8 +555,6 @@ void Engine::Worker() {
 Engine::ProbeResult Engine::Probe(bool doSpoof) {
     ProbeResult r;
     unsigned long pid = 0;
-    r.dataRoots = (int)identity::FindDataRoots().size();
-    r.identityFiles = identity::CountIdentityFiles();
     if (!FindMinecraft(pid)) return r;
     r.running = true;
 
