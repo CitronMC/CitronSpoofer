@@ -36,6 +36,12 @@ MemIdentity ScanIdentity(unsigned long pid);
 // time, and it self-heals to a rescan when the field moves.
 std::string ScanServerAddress(unsigned long pid, unsigned long long& cache);
 
+// Every "ServerAddress" occurrence with its address and value, empty ones included. ScanServerAddress
+// returns only the first non-empty one, which is a guess about which copy is live; this is how to see
+// whether the copies actually agree, and whether one of them is a stale cache that never updates.
+struct ServerHit { unsigned long long addr; std::string value; };
+std::vector<ServerHit> ScanServerAddressAll(unsigned long pid);
+
 std::string DetectVersion(unsigned long pid);          // exe file version "a.b.c.d", or ""
 
 // Diagnostic: how many copies of `id` are in the process right now, per encoding. Scans every
@@ -126,6 +132,7 @@ private:
     bool               serverSeen_    = false;
     unsigned long long serverCache_   = 0;
     unsigned long long lastJoinPollMs_ = 0;
+    unsigned long long serverFullScanMs_ = 0;
 };
 
 } // namespace citron::spoof

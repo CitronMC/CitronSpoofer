@@ -301,6 +301,54 @@ std::string ScanServerAddress(unsigned long pid, unsigned long long& cache) {
     return found;
 }
 
+std::vector<ServerHit> ScanServerAddressAll(unsigned long pid) {
+    static const char kKey[] = "\"ServerAddress\"";
+    const size_t klen = sizeof(kKey) - 1;
+    std::vector<ServerHit> hits;
+    HANDLE h = Open(pid, kAccessRO);
+    if (!h) return hits;
+
+    MEMORY_BASIC_INFORMATION mbi{};
+    unsigned char* addr = nullptr;
+    std::vector<char> buf;
+    while (hits.size() < 64 && VirtualQueryEx(h, addr, &mbi, sizeof(mbi)) == sizeof(mbi)) {
+        const SIZE_T region = mbi.RegionSize;
+        const bool readable = mbi.State == MEM_COMMIT &&
+            (mbi.Protect == PAGE_READWRITE || mbi.Protect == PAGE_EXECUTE_READWRITE || mbi.Protect == PAGE_READONLY);
+        if (readable && region <= kScanCap) {
+            if (buf.size() < region) buf.resize(region);
+            SIZE_T got = 0;
+            if (ReadProcessMemory(h, mbi.BaseAddress, buf.data(), region, &got) && got > klen) {
+                for (size_t i = 0; hits.size() < 64; ) {
+                    const size_t at = FindBytes(buf.data(), got, kKey, klen, i);
+                    if (at == (size_t)-1) break;
+                    const char* p = buf.data() + at;
+                    const size_t avail = got - at;
+                    size_t j = klen;
+                    std::string val;
+                    while (j < avail && (p[j] == ' ' || p[j] == '\t')) ++j;
+                    if (j < avail && p[j] == ':') {
+                        ++j;
+                        while (j < avail && (p[j] == ' ' || p[j] == '\t')) ++j;
+                        if (j < avail && p[j] == '"') {
+                            ++j;
+                            const void* end = std::memchr(p + j, '"', avail - j);
+                            if (end) val.assign(p + j, (const char*)end - (p + j));
+                        }
+                    }
+                    hits.push_back({ (unsigned long long)((unsigned char*)mbi.BaseAddress + at), val });
+                    i = at + klen;
+                }
+            }
+        }
+        unsigned char* next = (unsigned char*)mbi.BaseAddress + region;
+        if (next <= addr) break;
+        addr = next;
+    }
+    CloseHandle(h);
+    return hits;
+}
+
 IdPresence CountLiteral(unsigned long pid, const std::string& text) {
     IdPresence out;
     if (text.empty()) return out;
@@ -653,6 +701,10 @@ void Engine::Worker() {
         //     empty) updates the baseline without spoofing.
         if (ready && autoOn && (NowMs() - lastJoinPollMs_) > 2000) {
             lastJoinPollMs_ = NowMs();
+            // Force a full rescan periodically. The cached address can keep reading a stale host out
+            // of freed-but-not-yet-reused memory after a disconnect, which would leave the watcher
+            // blind to leaving a server, and therefore blind to rejoining the same one.
+            if (NowMs() - serverFullScanMs_ > 10000) { serverCache_ = 0; serverFullScanMs_ = NowMs(); }
             const std::string server = ScanServerAddress(pid, serverCache_);
             const bool baseline = !serverSeen_;
             serverSeen_ = true;

@@ -43,7 +43,6 @@ private:
     // settings (persisted)
     bool  hotkeyOn_      = true;     // Ctrl+Shift+R -> spoof now
     bool  launchWithWin_ = false;
-    bool  alwaysOnTop_   = false;
 
     HWND  hwnd_ = nullptr;
     bool  hotkeyPrev_ = false;

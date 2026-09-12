@@ -167,6 +167,34 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
     if (const char* p = std::strstr(cmd, "--probe"))
         return RunProbe(std::strncmp(p + 7, "=spoof", 6) == 0);
 
+    // Diagnostic: --servers dumps every ServerAddress occurrence, so the copies can be compared
+    // instead of trusting whichever one the join watcher happened to latch onto. Read-only.
+    if (std::strstr(cmd, "--servers")) {
+        unsigned long pid = 0;
+        std::string out = "{\n";
+        if (!spoof::FindMinecraft(pid)) {
+            out += "  \"error\": \"Minecraft is not running\"\n";
+        } else {
+            out += "  \"pid\": " + std::to_string(pid) + ",\n  \"hits\": [\n";
+            const std::vector<spoof::ServerHit> hits = spoof::ScanServerAddressAll(pid);
+            for (size_t i = 0; i < hits.size(); ++i) {
+                char row[256];
+                std::snprintf(row, sizeof(row), "%s    { \"addr\": \"0x%llX\", \"value\": \"%s\" }",
+                              i ? ",\n" : "", hits[i].addr, hits[i].value.c_str());
+                out += row;
+            }
+            out += "\n  ],\n  \"count\": " + std::to_string(hits.size()) + "\n";
+        }
+        out += "}\n";
+        const std::string path = paths::DataDir() + "spoofer-servers.json";
+        if (FILE* fp = std::fopen(path.c_str(), "w")) { std::fputs(out.c_str(), fp); std::fclose(fp); }
+        if (AttachConsole(ATTACH_PARENT_PROCESS) || AllocConsole()) {
+            HANDLE o = GetStdHandle(STD_OUTPUT_HANDLE);
+            DWORD wr; WriteFile(o, out.c_str(), (DWORD)out.size(), &wr, nullptr);
+        }
+        return 0;
+    }
+
     // Diagnostic: --find=<32hex>[,<32hex>...] counts each id's copies per encoding. Read-only.
     if (const char* f = std::strstr(cmd, "--find=")) {
         char raw[512] = {};

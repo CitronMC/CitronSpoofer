@@ -482,7 +482,7 @@ void App::UnsupportedCard(const View& v, float x, float top) {
 // ── settings popover ─────────────────────────────────────────────────────────
 void App::SettingsPopover() {
     const float w = 310.f, x = WinW - 12.f - w, y = 48.f;
-    const float h = 6.f + 46.f * 3 + 36.f;   // the links row needs 36, not a whole 58
+    const float h = 6.f + 46.f * 2 + 36.f;   // the links row needs 36, not a whole 58
     cui::Rect(ImVec2(x, y), ImVec2(x + w, y + h), IM_COL32(0x12, 0x16, 0x0e, 0xff), 12.f);
     cui::RectBorder(ImVec2(x, y), ImVec2(x + w, y + h), col::InsetBorder, 12.f, 1.f);
     float px = x + 18.f, rw = x + w - 18.f;
@@ -499,14 +499,6 @@ void App::SettingsPopover() {
     rowLabel("Launch with Windows");
     if (cui::Toggle("lwTog", ImVec2(rw - 40, ry + 12), launchWithWin_)) {
         launchWithWin_ = !launchWithWin_; ApplyLaunchWithWindows(launchWithWin_); SaveConfig();
-    }
-    ry += 46.f;
-
-    rowLabel("Always on top");
-    if (cui::Toggle("aotTog", ImVec2(rw - 40, ry + 12), alwaysOnTop_)) {
-        alwaysOnTop_ = !alwaysOnTop_;
-        if (hwnd_) SetWindowPos(hwnd_, alwaysOnTop_ ? HWND_TOPMOST : HWND_NOTOPMOST, 0,0,0,0, SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE);
-        SaveConfig();
     }
     ry += 46.f;
 
@@ -578,7 +570,6 @@ void App::LoadConfig() {
             const std::string k = key;
             if (k == "hotkey")             hotkeyOn_ = val;
             else if (k == "launchWithWin") launchWithWin_ = val;
-            else if (k == "alwaysOnTop")   alwaysOnTop_ = val;
             else if (k == "hideId")        hideId_ = val;
         }
     }
@@ -590,7 +581,6 @@ void App::SaveConfig() {
     if (!f) return;
     std::fprintf(f, "hotkey=%d\n", hotkeyOn_ ? 1 : 0);
     std::fprintf(f, "launchWithWin=%d\n", launchWithWin_ ? 1 : 0);
-    std::fprintf(f, "alwaysOnTop=%d\n", alwaysOnTop_ ? 1 : 0);
     std::fprintf(f, "hideId=%d\n", hideId_ ? 1 : 0);
     std::fclose(f);
 }
