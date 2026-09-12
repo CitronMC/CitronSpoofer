@@ -36,7 +36,9 @@ int         CountId(unsigned long pid, const std::string& id);   // read-only: c
 int         SweepReplace(unsigned long pid, const std::vector<std::string>& oldIds,
                          const std::string& newId, std::string* err = nullptr);
 
-// Is `version` (a.b.c.d) within the range this build knows how to spoof? Empty = treat as supported.
+// Always true: the sweep is version-agnostic, so a newer Bedrock is never blocked by version number.
+// The real "this build cannot spoof" signal is a sweep that matches nothing. Kept as a hook in case a
+// future build genuinely needs gating.
 bool        IsSupported(const std::string& version);
 
 // ── live attach state, published to the UI ───────────────────────────────────

@@ -286,15 +286,12 @@ int SweepReplace(unsigned long pid, const std::vector<std::string>& oldIds,
 }
 
 bool IsSupported(const std::string& version) {
-    if (version.empty()) return true;   // unknown version: do not block a generic string sweep
-    int p[4] = { 0, 0, 0, 0 };
-    std::sscanf(version.c_str(), "%d.%d.%d.%d", &p[0], &p[1], &p[2], &p[3]);
-    // ceiling: anything up to and including 1.26.x is known-good; 1.27+ is flagged for an update.
-    const int ceil[4] = { 1, 26, 999, 999 };
-    for (int i = 0; i < 4; ++i) {
-        if (p[i] < ceil[i]) return true;
-        if (p[i] > ceil[i]) return false;
-    }
+    // No version ceiling, deliberately. The sweep searches for the device id as an ASCII string, so it
+    // is version-agnostic and keeps working on builds newer than this one. If a future Bedrock ever
+    // changes the identity format the sweep simply matches nothing, and "Current ID not found in
+    // memory" is the truthful signal for that. Refusing to run on a version number we have merely not
+    // seen yet would block working setups for no reason.
+    (void)version;
     return true;
 }
 
