@@ -8,7 +8,9 @@
 namespace citron {
 
 namespace layout {
-    constexpr float WinW = 780, WinH = 450, CornerR = 16;
+    // Sized to the content. With the disk lane gone there is only ever one card, so the old 780x450
+    // canvas was mostly empty ground below it.
+    constexpr float WinW = 680, WinH = 280, CornerR = 16;
     constexpr float TitleH = 52;
 }
 

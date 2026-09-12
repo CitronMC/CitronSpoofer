@@ -231,6 +231,118 @@ MemIdentity ScanIdentity(unsigned long pid) {
     return id;
 }
 
+std::string ScanServerAddress(unsigned long pid, unsigned long long& cache) {
+    // Match the KEY only, then step over the colon and any spaces. Requiring the exact bytes
+    // "ServerAddress":" assumes a formatting the game does not owe us; a single space after the colon
+    // would silently mean "never joins a server".
+    static const char kKey[] = "\"ServerAddress\"";
+    const size_t klen = sizeof(kKey) - 1;
+
+    auto readValue = [klen](const char* p, size_t avail) -> std::string {
+        size_t i = klen;
+        while (i < avail && (p[i] == ' ' || p[i] == '\t')) ++i;
+        if (i >= avail || p[i] != ':') return {};
+        ++i;
+        while (i < avail && (p[i] == ' ' || p[i] == '\t')) ++i;
+        if (i >= avail || p[i] != '"') return {};
+        ++i;
+        const void* end = std::memchr(p + i, '"', avail - i);
+        if (!end) return {};
+        return std::string(p + i, (const char*)end - (p + i));
+    };
+
+    HANDLE h = Open(pid, kAccessRO);
+    if (!h) return {};
+
+    // Re-read the remembered address first: a poll every couple of seconds must not cost a full sweep.
+    if (cache) {
+        char b[256] = {};
+        SIZE_T got = 0;
+        if (ReadProcessMemory(h, (void*)cache, b, sizeof(b) - 1, &got) && got > klen &&
+            std::memcmp(b, kKey, klen) == 0) {
+            std::string v = readValue(b, got);
+            if (!v.empty()) { CloseHandle(h); return v; }
+        }
+        cache = 0;   // gone, empty, or moved: look again properly
+    }
+
+    std::string found;
+    MEMORY_BASIC_INFORMATION mbi{};
+    unsigned char* addr = nullptr;
+    std::vector<char> buf;
+    while (found.empty() && VirtualQueryEx(h, addr, &mbi, sizeof(mbi)) == sizeof(mbi)) {
+        const SIZE_T region = mbi.RegionSize;
+        const bool readable = mbi.State == MEM_COMMIT &&
+            (mbi.Protect == PAGE_READWRITE || mbi.Protect == PAGE_EXECUTE_READWRITE || mbi.Protect == PAGE_READONLY);
+        if (readable && region <= kScanCap) {
+            if (buf.size() < region) buf.resize(region);
+            SIZE_T got = 0;
+            if (ReadProcessMemory(h, mbi.BaseAddress, buf.data(), region, &got) && got > klen) {
+                // Keep walking past EMPTY values. The menu leaves "ServerAddress":"" lying around, and
+                // stopping at the first hit let one of those hide the populated copy.
+                for (size_t i = 0; ; ) {
+                    const size_t at = FindBytes(buf.data(), got, kKey, klen, i);
+                    if (at == (size_t)-1) break;
+                    std::string v = readValue(buf.data() + at, got - at);
+                    if (!v.empty()) {
+                        found = v;
+                        cache = (unsigned long long)((unsigned char*)mbi.BaseAddress + at);
+                        break;
+                    }
+                    i = at + klen;
+                }
+            }
+        }
+        unsigned char* next = (unsigned char*)mbi.BaseAddress + region;
+        if (next <= addr) break;
+        addr = next;
+    }
+    CloseHandle(h);
+    return found;
+}
+
+IdPresence CountLiteral(unsigned long pid, const std::string& text) {
+    IdPresence out;
+    if (text.empty()) return out;
+    std::string wide;
+    wide.reserve(text.size() * 2);
+    for (char c : text) { wide += c; wide += '\0'; }
+
+    HANDLE h = Open(pid, kAccessRO);
+    if (!h) return out;
+    MEMORY_BASIC_INFORMATION mbi{};
+    unsigned char* addr = nullptr;
+    std::vector<char> buf;
+    while (VirtualQueryEx(h, addr, &mbi, sizeof(mbi)) == sizeof(mbi)) {
+        const SIZE_T region = mbi.RegionSize;
+        const DWORD p = mbi.Protect & 0xFF;
+        const bool readable = mbi.State == MEM_COMMIT && !(mbi.Protect & PAGE_GUARD) &&
+            (p == PAGE_READONLY || p == PAGE_READWRITE || p == PAGE_WRITECOPY ||
+             p == PAGE_EXECUTE_READ || p == PAGE_EXECUTE_READWRITE || p == PAGE_EXECUTE_WRITECOPY);
+        if (readable && region <= kSweepCap) {
+            if (buf.size() < region) buf.resize(region);
+            SIZE_T got = 0;
+            if (ReadProcessMemory(h, mbi.BaseAddress, buf.data(), region, &got) && got) {
+                for (int k = 0; k < 2; ++k) {
+                    const std::string& pat = k == 0 ? text : wide;
+                    int* n = k == 0 ? &out.ascii : &out.utf16;
+                    for (size_t i = 0; got >= pat.size(); ) {
+                        const size_t at = FindBytes(buf.data(), got, pat.c_str(), pat.size(), i);
+                        if (at == (size_t)-1) break;
+                        ++(*n);
+                        i = at + pat.size();
+                    }
+                }
+            }
+        }
+        unsigned char* next = (unsigned char*)mbi.BaseAddress + region;
+        if (next <= addr) break;
+        addr = next;
+    }
+    CloseHandle(h);
+    return out;
+}
+
 IdPresence CountIdVariants(unsigned long pid, const std::string& id) {
     IdPresence out;
     if (!IsValidDeviceId(id)) return out;
@@ -453,6 +565,7 @@ void Engine::Refresh() {
         std::lock_guard<std::mutex> g(mx_);
         snap_ = Snapshot{};              // NotRunning; forget session state
         knownIds_.clear();
+        lastServer_.clear(); serverSeen_ = false; serverCache_ = 0;
         return;
     }
 
@@ -501,8 +614,7 @@ void Engine::Refresh() {
             std::snprintf(line, sizeof(line), "Spoof applied to %d copies, reconnect to use it", snap_.lastMatches);
             snap_.statusLine = line;
         }
-        // Not "next spoof on server join": there is no packet hook, so a join is not observable.
-        else if (autoJoin_.load()) snap_.statusLine = "Ready, no ID applied yet";
+        else if (autoJoin_.load()) snap_.statusLine = "Ready, next spoof on server join";
         else snap_.statusLine = "Ready";
     } else {
         snap_.statusLine.clear();
@@ -534,6 +646,24 @@ void Engine::Worker() {
             pid = snap_.pid; original = snap_.originalId; spoofed = snap_.spoofedId;
         }
         autoOn = autoJoin_.load();
+
+        // 2b. join watch. A new id per server join is the whole point of auto mode, and ServerAddress
+        //     changing is the signal for it. The first poll only records a baseline, so attaching
+        //     while already in a game is not mistaken for a join, and leaving a server (the field goes
+        //     empty) updates the baseline without spoofing.
+        if (ready && autoOn && (NowMs() - lastJoinPollMs_) > 2000) {
+            lastJoinPollMs_ = NowMs();
+            const std::string server = ScanServerAddress(pid, serverCache_);
+            const bool baseline = !serverSeen_;
+            serverSeen_ = true;
+            if (server != lastServer_) {
+                lastServer_ = server;
+                if (!baseline && !server.empty()) {
+                    Log("[spoof] server join: %s", server.c_str());
+                    DoSweep(GenerateDeviceId(), false);
+                }
+            }
+        }
         if (ready && applied && autoOn && !original.empty() && (NowMs() - lastAutoSweepMs_) > 5000) {
             int back = CountId(pid, original);
             // Re-pin the SAME id instead of rolling a new one. The real id reappears constantly
@@ -567,6 +697,8 @@ Engine::ProbeResult Engine::Probe(bool doSpoof) {
     r.version = DetectVersion(pid);
     r.supported = IsSupported(r.version);
     r.credentialId = ReadCredentialDeviceId();
+    unsigned long long serverCache = 0;
+    r.serverAddress = ScanServerAddress(pid, serverCache);
     MemIdentity mem = ScanIdentity(pid);
     r.scannedId = mem.deviceId;
     if (r.version.empty() && !mem.buildVersion.empty()) r.version = mem.buildVersion;

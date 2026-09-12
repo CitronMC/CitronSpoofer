@@ -127,11 +127,12 @@ int RunProbe(bool doSpoof) {
         "  \"spoofedId\": \"%s\",\n"
         "  \"matchesAfterOld\": %d,\n"
         "  \"matchesAfterNew\": %d,\n"
+        "  \"serverAddress\": \"%s\",\n"
         "  \"error\": \"%s\"\n"
         "}\n",
         r.running?"true":"false", r.attached?"true":"false", r.canWrite?"true":"false", r.supported?"true":"false",
         r.version.c_str(), r.credentialId.c_str(), r.scannedId.c_str(), r.matchesBefore,
-        r.spoofedId.c_str(), r.matchesAfterOld, r.matchesAfterNew, r.error.c_str());
+        r.spoofedId.c_str(), r.matchesAfterOld, r.matchesAfterNew, r.serverAddress.c_str(), r.error.c_str());
     const std::string path = paths::DataDir() + "spoofer-probe.json";
     if (FILE* f = std::fopen(path.c_str(), "w")) { std::fputs(buf, f); std::fclose(f); }
     if (AttachConsole(ATTACH_PARENT_PROCESS) || AllocConsole()) {
@@ -181,11 +182,16 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
             for (size_t i = 0; i <= list.size(); ++i) {
                 if (i < list.size() && list[i] != ',') { one += list[i]; continue; }
                 if (!one.empty()) {
-                    spoof::IdPresence c = spoof::CountIdVariants(pid, spoof::SanitizeDeviceId(one));
-                    char row[256];
+                    // A 32-hex argument is a device id and gets the four id encodings. Anything else is
+                    // searched literally, which is how to check a JSON key exists at all.
+                    const std::string clean = spoof::SanitizeDeviceId(one);
+                    const bool isId = spoof::IsValidDeviceId(clean);
+                    spoof::IdPresence c = isId ? spoof::CountIdVariants(pid, clean)
+                                               : spoof::CountLiteral(pid, one);
+                    char row[512];
                     std::snprintf(row, sizeof(row),
-                        "%s    { \"id\": \"%s\", \"ascii\": %d, \"asciiUpper\": %d, \"utf16\": %d, \"dashed\": %d }",
-                        first ? "" : ",\n", spoof::SanitizeDeviceId(one).c_str(),
+                        "%s    { \"q\": \"%s\", \"ascii\": %d, \"asciiUpper\": %d, \"utf16\": %d, \"dashed\": %d }",
+                        first ? "" : ",\n", (isId ? clean : one).c_str(),
                         c.ascii, c.asciiUpper, c.utf16, c.dashed);
                     out += row;
                     first = false;

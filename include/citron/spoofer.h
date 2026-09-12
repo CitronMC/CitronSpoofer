@@ -29,6 +29,13 @@ std::string ReadCredentialDeviceId();                  // CredReadW Microsoft\Xb
 struct MemIdentity { std::string deviceId; std::string buildVersion; };
 MemIdentity ScanIdentity(unsigned long pid);
 
+// The server the game is currently connected to, read from the "ServerAddress" field the client data
+// carries in memory. This string changing is the only honest join signal available without injecting
+// into the process, so it is what auto mode watches. `cache` remembers where the field was found,
+// turning later polls into one small read instead of a full sweep; pass the same variable back each
+// time, and it self-heals to a rescan when the field moves.
+std::string ScanServerAddress(unsigned long pid, unsigned long long& cache);
+
 std::string DetectVersion(unsigned long pid);          // exe file version "a.b.c.d", or ""
 
 // Diagnostic: how many copies of `id` are in the process right now, per encoding. Scans every
@@ -36,6 +43,11 @@ std::string DetectVersion(unsigned long pid);          // exe file version "a.b.
 // structurally unable to reach (a UTF-16 display string, an upper-case or dashed rendering).
 struct IdPresence { int ascii = 0; int asciiUpper = 0; int utf16 = 0; int dashed = 0; };
 IdPresence  CountIdVariants(unsigned long pid, const std::string& id);
+
+// Count literal ASCII and UTF-16 occurrences of an arbitrary string. This is how to check whether a
+// JSON key the engine depends on (say "ServerAddress") is present in the process at all, rather than
+// inferring its absence from a failed feature.
+IdPresence  CountLiteral(unsigned long pid, const std::string& text);
 int         CountId(unsigned long pid, const std::string& id);   // read-only: copies of `id` in memory
 // Overwrite every occurrence of any `oldIds` with `newId` (same length). Returns copies written,
 // or -1 if the process could not be opened for writing. `err` gets a short reason on failure.
@@ -81,7 +93,7 @@ public:
     // Synchronous headless probe (see --probe). Read-only unless doSpoof.
     struct ProbeResult {
         bool running = false, attached = false, canWrite = false, supported = true;
-        std::string version, credentialId, scannedId, spoofedId, error;
+        std::string version, credentialId, scannedId, spoofedId, serverAddress, error;
         int matchesBefore = -1, matchesAfterOld = -1, matchesAfterNew = -1;
     };
     ProbeResult Probe(bool doSpoof);
@@ -107,6 +119,13 @@ private:
     // server join catches copies the game rebuilt.
     std::vector<std::string> knownIds_;
     unsigned long long lastAutoSweepMs_ = 0;
+
+    // join watch: a change of ServerAddress is a join. The first observation only takes a baseline,
+    // so attaching while already in a game does not count as one.
+    std::string        lastServer_;
+    bool               serverSeen_    = false;
+    unsigned long long serverCache_   = 0;
+    unsigned long long lastJoinPollMs_ = 0;
 };
 
 } // namespace citron::spoof

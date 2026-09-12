@@ -335,10 +335,10 @@ void App::WindowControls(platform::Window& win) {
 // ── primary surface ──────────────────────────────────────────────────────────
 void App::PrimarySurface(const View& v) {
     const float x = 20.f, right = WinW - 20.f, top = TitleH + 14.f;
-    float height = 190.f;
-    if (v.surface == View::Surface::Manual)           height = 238.f;
-    else if (v.surface == View::Surface::Waiting)     height = 150.f;
-    else if (v.surface == View::Surface::Unsupported) height = 150.f;
+    float height = 174.f;                                       // Auto
+    if (v.surface == View::Surface::Manual)           height = 190.f;
+    else if (v.surface == View::Surface::Waiting)     height = 118.f;
+    else if (v.surface == View::Surface::Unsupported) height = 118.f;
 
     cui::Rect(ImVec2(x, top), ImVec2(right, top + height), col::CardBg, 12.f);
     cui::RectBorder(ImVec2(x, top), ImVec2(right, top + height), col::CardBorder, 12.f, 1.f);
@@ -371,7 +371,7 @@ void App::MemoryAuto(const View& v, float x, float top) {
               v.autoToggle ? "Spoofing automatically" : "Auto spoof off");
     cui::Text(Font::Body, 13.f,
               ImVec2(x + 54 + cui::Measure(Font::TitleLg, 17.f, "Spoofing automatically").x + 14, y + 1),
-              col::TextDim, "Keeps one ID for this session");
+              col::TextDim, "New ID on every server join");
 
     y += 42.f;
     cui::Text(Font::BodySm, 13.f, ImVec2(x, y), col::TextDim, "Current");
@@ -421,10 +421,10 @@ void App::MemoryManual(const View& v, float x, float top) {
     if (IconSlot("eyeM", ImVec2(x + idW + 54, y + 6)).clicked) hideId_ = !hideId_;
     IconEye(ImVec2(x + idW + 54, y + 6), col::TextDim, hideId_);
 
-    y += 30.f;
+    y += 28.f;
     cui::Text(Font::BodySm, 13.f, ImVec2(x, y), col::TextDim, "New ID");
     y += 20.f;
-    const float fw = 460.f, fh = 40.f;
+    const float fw = 400.f, fh = 40.f;
     ImVec2 fa(x, y), fb(x + fw, y + fh);
     const bool valid = manualBuf_.size() == 32;
     cui::Rect(fa, fb, col::InsetBg, 8.f);
@@ -449,25 +449,28 @@ void App::MemoryManual(const View& v, float x, float top) {
     }
     if (IconSlot("reroll", ImVec2(x + fw + 20, y + fh/2)).clicked) { manualBuf_ = spoof::GenerateDeviceId(); editingField_ = false; }
     IconRefresh(ImVec2(x + fw + 20, y + fh/2), 16.f, col::TextDim);
-    if (!valid)
-        cui::Text(Font::BodySm, 13.f, ImVec2(x + fw + 44, y + fh/2 - 8), col::Danger,
-                  (std::to_string(manualBuf_.size()) + " of 32 characters").c_str());
 
-    y += fh + 22.f;
+    // Apply sits on the field's own row. A separate row below it was most of this card's height.
     const bool busy = v.sweeping;
-    if (Button("applyBtn", ImVec2(x, y), busy ? 140.f : 168.f, 42.f, busy ? "Sweeping" : v.applyLabel.c_str(),
+    if (Button("applyBtn", ImVec2(x + fw + 44, y), 150.f, fh, busy ? "Sweeping" : v.applyLabel.c_str(),
                busy ? Btn::Busy : (valid ? Btn::Primary : Btn::Disabled)) && valid && !busy) {
         editingField_ = false;
         engine_.ApplyManual(manualBuf_);
         SetToast("Sweeping memory...");
     }
-    if (!v.resultText.empty())
-        cui::Text(Font::Body, 14.f, ImVec2(x + 190, y + 12), v.resultWarn ? kAmber : col::TextBody, v.resultText.c_str());
-    if (v.zero) {
-        float rw = cui::Measure(Font::Body, 14.f, v.resultText.c_str()).x;
-        if (cui::Item("refreshId", ImVec2(x + 190 + rw + 16, y + 10), ImVec2(x + 190 + rw + 16 + 74, y + 30)).clicked)
-            manualBuf_ = spoof::GenerateDeviceId();
-        cui::Text(Font::BodySm, 13.f, ImVec2(x + 190 + rw + 16, y + 13), col::TextMute, "Refresh ID");
+
+    y += fh + 10.f;
+    if (!valid) {
+        cui::Text(Font::BodySm, 13.f, ImVec2(x, y), col::Danger,
+                  (std::to_string(manualBuf_.size()) + " of 32 characters").c_str());
+    } else if (!v.resultText.empty()) {
+        cui::Text(Font::Body, 14.f, ImVec2(x, y), v.resultWarn ? kAmber : col::TextBody, v.resultText.c_str());
+        if (v.zero) {
+            const float rw = cui::Measure(Font::Body, 14.f, v.resultText.c_str()).x;
+            if (cui::Item("refreshId", ImVec2(x + rw + 16, y - 2), ImVec2(x + rw + 16 + 74, y + 18)).clicked)
+                manualBuf_ = spoof::GenerateDeviceId();
+            cui::Text(Font::BodySm, 13.f, ImVec2(x + rw + 16, y + 1), col::TextMute, "Refresh ID");
+        }
     }
 }
 
@@ -489,7 +492,7 @@ void App::UnsupportedCard(const View& v, float x, float top) {
 // ── settings popover ─────────────────────────────────────────────────────────
 void App::SettingsPopover() {
     const float w = 310.f, x = WinW - 12.f - w, y = 48.f;
-    const float h = 6.f + 46.f * 3 + 46.f + 12.f;
+    const float h = 6.f + 46.f * 3 + 36.f;   // the links row needs 36, not a whole 58
     cui::Rect(ImVec2(x, y), ImVec2(x + w, y + h), IM_COL32(0x12, 0x16, 0x0e, 0xff), 12.f);
     cui::RectBorder(ImVec2(x, y), ImVec2(x + w, y + h), col::InsetBorder, 12.f, 1.f);
     float px = x + 18.f, rw = x + w - 18.f;
@@ -524,9 +527,9 @@ void App::SettingsPopover() {
     float lx = px;
     for (int i = 0; i < 3; ++i) {
         const float lw = cui::Measure(Font::BodySm, 13.f, links[i].label).x;
-        cui::Hit lh = cui::Item(links[i].label, ImVec2(lx, ry + 10), ImVec2(lx + lw, ry + 30));
-        cui::Text(Font::BodySm, 13.f, ImVec2(lx, ry + 13), lh.hovered ? col::TextBody : col::TextMute, links[i].label);
-        cui::Line(ImVec2(lx, ry + 29), ImVec2(lx + lw, ry + 29), IM_COL32(0x9a,0xa2,0x88,0x55), 1.f);
+        cui::Hit lh = cui::Item(links[i].label, ImVec2(lx, ry + 6), ImVec2(lx + lw, ry + 26));
+        cui::Text(Font::BodySm, 13.f, ImVec2(lx, ry + 9), lh.hovered ? col::TextBody : col::TextMute, links[i].label);
+        cui::Line(ImVec2(lx, ry + 25), ImVec2(lx + lw, ry + 25), IM_COL32(0x9a,0xa2,0x88,0x55), 1.f);
         if (lh.clicked) ShellExecuteA(nullptr, "open", links[i].url, nullptr, nullptr, SW_SHOWNORMAL);
         lx += lw + 22.f;
     }
@@ -545,7 +548,7 @@ void App::SettingsPopover() {
 void App::DrawToast() {
     if (toast_.empty() || NowMs() > toastUntil_) { toast_.clear(); return; }
     float tw = cui::Measure(Font::Body, 14.f, toast_.c_str()).x + 32.f;
-    float x = (WinW - tw) / 2, y = WinH - 58.f;
+    float x = (WinW - tw) / 2, y = WinH - 44.f;
     cui::Rect(ImVec2(x, y), ImVec2(x + tw, y + 34), IM_COL32(0x15, 0x1a, 0x10, 0xff), 8.f);
     cui::RectBorder(ImVec2(x, y), ImVec2(x + tw, y + 34), col::InsetBorder, 8.f, 1.f);
     cui::TextBox(Font::Body, 14.f, ImVec2(x, y), ImVec2(x + tw, y + 34), col::TextBody, toast_.c_str(), 0.5f, 0.5f);
