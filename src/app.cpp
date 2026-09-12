@@ -365,7 +365,9 @@ void App::WindowControls(platform::Window& win) {
 void App::PrimarySurface(const View& v) {
     const float x = 20.f, right = WinW - 20.f, top = TitleH + 14.f;
     float height = 190.f;
-    if (v.surface == View::Surface::Manual)  height = 214.f;
+    // Manual's Apply row bottom sits 218 below the card top, so 214 let the button punch through the
+    // card's bottom edge. Keep 20 of padding under it.
+    if (v.surface == View::Surface::Manual)  height = 238.f;
     else if (v.surface == View::Surface::Disk) {
         // Grow the card to fit the roots it actually has, then clamp to the window. A fixed height cut
         // the list mid-row and let the Delete button sit on top of the last one.
@@ -411,7 +413,7 @@ void App::MemoryAuto(const View& v, float x, float top) {
     cui::Text(Font::TitleLg, 17.f, ImVec2(x + 54, y - 2), col::TextName,
               v.autoToggle ? "Spoofing automatically" : "Auto spoof off");
     cui::Text(Font::Body, 13.f, ImVec2(x + 54 + cui::Measure(Font::TitleLg, 17.f, "Spoofing automatically").x + 14, y + 1),
-              col::TextDim, "New ID on every server join");
+              col::TextDim, "Keeps one ID for this session");
 
     y += 42.f;
     cui::Text(Font::BodySm, 13.f, ImVec2(x, y), col::TextDim, "Current");

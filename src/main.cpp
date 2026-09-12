@@ -169,6 +169,44 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
     if (const char* p = std::strstr(cmd, "--probe"))
         return RunProbe(std::strncmp(p + 7, "=spoof", 6) == 0);
 
+    // Diagnostic: --find=<32hex>[,<32hex>...] counts each id's copies per encoding. Read-only.
+    if (const char* f = std::strstr(cmd, "--find=")) {
+        char raw[512] = {};
+        std::sscanf(f + 7, "%511[^ ]", raw);
+        unsigned long pid = 0;
+        std::string out = "{\n";
+        if (!spoof::FindMinecraft(pid)) {
+            out += "  \"error\": \"Minecraft is not running\"\n";
+        } else {
+            out += "  \"pid\": " + std::to_string(pid) + ",\n  \"ids\": [\n";
+            std::string list(raw), one;
+            bool first = true;
+            for (size_t i = 0; i <= list.size(); ++i) {
+                if (i < list.size() && list[i] != ',') { one += list[i]; continue; }
+                if (!one.empty()) {
+                    spoof::IdPresence c = spoof::CountIdVariants(pid, spoof::SanitizeDeviceId(one));
+                    char row[256];
+                    std::snprintf(row, sizeof(row),
+                        "%s    { \"id\": \"%s\", \"ascii\": %d, \"asciiUpper\": %d, \"utf16\": %d, \"dashed\": %d }",
+                        first ? "" : ",\n", spoof::SanitizeDeviceId(one).c_str(),
+                        c.ascii, c.asciiUpper, c.utf16, c.dashed);
+                    out += row;
+                    first = false;
+                }
+                one.clear();
+            }
+            out += "\n  ]\n";
+        }
+        out += "}\n";
+        const std::string path = paths::DataDir() + "spoofer-find.json";
+        if (FILE* fp = std::fopen(path.c_str(), "w")) { std::fputs(out.c_str(), fp); std::fclose(fp); }
+        if (AttachConsole(ATTACH_PARENT_PROCESS) || AllocConsole()) {
+            HANDLE o = GetStdHandle(STD_OUTPUT_HANDLE);
+            DWORD wr; WriteFile(o, out.c_str(), (DWORD)out.size(), &wr, nullptr);
+        }
+        return 0;
+    }
+
     const bool shotMode = std::strstr(cmd, "--shot") != nullptr;
 
     static InstanceLease lease;

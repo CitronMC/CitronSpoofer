@@ -30,6 +30,12 @@ struct MemIdentity { std::string deviceId; std::string buildVersion; };
 MemIdentity ScanIdentity(unsigned long pid);
 
 std::string DetectVersion(unsigned long pid);          // exe file version "a.b.c.d", or ""
+
+// Diagnostic: how many copies of `id` are in the process right now, per encoding. Scans every
+// READABLE region, not just the writable ones the sweep rewrites, so it can show a copy the sweep is
+// structurally unable to reach (a UTF-16 display string, an upper-case or dashed rendering).
+struct IdPresence { int ascii = 0; int asciiUpper = 0; int utf16 = 0; int dashed = 0; };
+IdPresence  CountIdVariants(unsigned long pid, const std::string& id);
 int         CountId(unsigned long pid, const std::string& id);   // read-only: copies of `id` in memory
 // Overwrite every occurrence of any `oldIds` with `newId` (same length). Returns copies written,
 // or -1 if the process could not be opened for writing. `err` gets a short reason on failure.

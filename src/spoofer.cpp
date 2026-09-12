@@ -232,6 +232,56 @@ MemIdentity ScanIdentity(unsigned long pid) {
     return id;
 }
 
+IdPresence CountIdVariants(unsigned long pid, const std::string& id) {
+    IdPresence out;
+    if (!IsValidDeviceId(id)) return out;
+
+    // the shapes the same id can wear in memory
+    std::string lower = id, upper = id, wide, dashed;
+    for (char& c : upper) c = (char)std::toupper((unsigned char)c);
+    for (char c : lower) { wide += c; wide += '\0'; }                 // UTF-16LE
+    for (size_t i = 0; i < 32; ++i) {
+        if (i == 8 || i == 12 || i == 16 || i == 20) dashed += '-';
+        dashed += lower[i];
+    }
+    struct V { const std::string* s; int* n; };
+    const V vars[] = { { &lower, &out.ascii }, { &upper, &out.asciiUpper },
+                       { &wide, &out.utf16 },  { &dashed, &out.dashed } };
+
+    HANDLE h = Open(pid, kAccessRO);
+    if (!h) return out;
+    MEMORY_BASIC_INFORMATION mbi{};
+    unsigned char* addr = nullptr;
+    std::vector<char> buf;
+    while (VirtualQueryEx(h, addr, &mbi, sizeof(mbi)) == sizeof(mbi)) {
+        const SIZE_T region = mbi.RegionSize;
+        const DWORD p = mbi.Protect & 0xFF;
+        const bool readable = mbi.State == MEM_COMMIT && !(mbi.Protect & PAGE_GUARD) &&
+            (p == PAGE_READONLY || p == PAGE_READWRITE || p == PAGE_WRITECOPY ||
+             p == PAGE_EXECUTE_READ || p == PAGE_EXECUTE_READWRITE || p == PAGE_EXECUTE_WRITECOPY);
+        if (readable && region <= kSweepCap) {
+            if (buf.size() < region) buf.resize(region);
+            SIZE_T got = 0;
+            if (ReadProcessMemory(h, mbi.BaseAddress, buf.data(), region, &got) && got) {
+                for (const V& v : vars) {
+                    const size_t nlen = v.s->size();
+                    for (size_t i = 0; got >= nlen; ) {
+                        const size_t at = FindBytes(buf.data(), got, v.s->c_str(), nlen, i);
+                        if (at == (size_t)-1) break;
+                        ++(*v.n);
+                        i = at + nlen;
+                    }
+                }
+            }
+        }
+        unsigned char* next = (unsigned char*)mbi.BaseAddress + region;
+        if (next <= addr) break;
+        addr = next;
+    }
+    CloseHandle(h);
+    return out;
+}
+
 int CountId(unsigned long pid, const std::string& id) {
     if (id.empty()) return 0;
     HANDLE h = Open(pid, kAccessRO);
@@ -273,13 +323,22 @@ int SweepReplace(unsigned long pid, const std::vector<std::string>& oldIds,
     HANDLE h = Open(pid, kAccessRW);
     if (!h) { if (err) *err = "Could not attach, run as administrator"; return -1; }
 
-    // only same-length targets can be overwritten in place
-    std::vector<std::string> targets;
-    for (const auto& id : oldIds)
-        if (id.size() == newId.size() && id != newId) targets.push_back(id);
-    if (targets.empty()) { CloseHandle(h); return 0; }
-
-    const size_t nlen = newId.size();
+    // (pattern, replacement) pairs in both encodings. Every rewrite is the same length, so nothing is
+    // reallocated. The UTF-16 form matters: a copy the game renders in its own UI is held as a wide
+    // string, and an ASCII-only sweep leaves the real id sitting there in plain view.
+    struct Pair { std::string from, to; };
+    auto wide = [](const std::string& s) {
+        std::string w; w.reserve(s.size() * 2);
+        for (char c : s) { w += c; w += '\0'; }
+        return w;
+    };
+    std::vector<Pair> pairs;
+    for (const auto& id : oldIds) {
+        if (id.size() != newId.size() || id == newId) continue;
+        pairs.push_back({ id, newId });
+        pairs.push_back({ wide(id), wide(newId) });
+    }
+    if (pairs.empty()) { CloseHandle(h); return 0; }
     int written = 0;
     MEMORY_BASIC_INFORMATION mbi{};
     unsigned char* addr = nullptr;
@@ -292,15 +351,16 @@ int SweepReplace(unsigned long pid, const std::vector<std::string>& oldIds,
             if (buf.size() < region) buf.resize(region);   // grow only: re-zeroing up to 256 MB per
                                                            // region was most of the sweep's cost
             SIZE_T got = 0;
-            if (ReadProcessMemory(h, mbi.BaseAddress, buf.data(), region, &got) && got >= nlen) {
-                for (const auto& t : targets) {
+            if (ReadProcessMemory(h, mbi.BaseAddress, buf.data(), region, &got) && got) {
+                for (const auto& p : pairs) {
+                    const size_t plen = p.from.size();
                     for (size_t i = 0; ; ) {
-                        const size_t at = FindBytes(buf.data(), got, t.c_str(), nlen, i);
+                        const size_t at = FindBytes(buf.data(), got, p.from.c_str(), plen, i);
                         if (at == (size_t)-1) break;
                         void* dst = (unsigned char*)mbi.BaseAddress + at;
                         SIZE_T wrote = 0;
-                        if (WriteProcessMemory(h, dst, newId.c_str(), nlen, &wrote) && wrote == nlen) ++written;
-                        i = at + nlen;
+                        if (WriteProcessMemory(h, dst, p.to.c_str(), plen, &wrote) && wrote == plen) ++written;
+                        i = at + plen;
                     }
                 }
             }
@@ -476,7 +536,13 @@ void Engine::Worker() {
         autoOn = autoJoin_.load();
         if (ready && applied && autoOn && !original.empty() && (NowMs() - lastAutoSweepMs_) > 5000) {
             int back = CountId(pid, original);
-            if (back > 0) DoSweep(GenerateDeviceId(), false);   // a join brought the real id back
+            // Re-pin the SAME id instead of rolling a new one. The real id reappears constantly
+            // because the game re-derives and re-caches it, not only on a server join, so rolling
+            // here burned through a fresh id every few seconds: the panel's "Current" was already
+            // stale by the time it was read, discarded ids piled up in memory, and a device id that
+            // changes every few seconds is itself a flag. One id per session, held in place. A new
+            // one comes from an explicit Spoof now.
+            if (back > 0 && !spoofed.empty()) DoSweep(spoofed, false);
             else { std::lock_guard<std::mutex> g(mx_); lastAutoSweepMs_ = NowMs(); }
         }
 
