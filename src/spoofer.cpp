@@ -502,7 +502,8 @@ void Engine::Refresh() {
             std::snprintf(line, sizeof(line), "Spoof applied to %d copies, reconnect to use it", snap_.lastMatches);
             snap_.statusLine = line;
         }
-        else if (autoJoin_.load()) snap_.statusLine = "Ready, next spoof on server join";
+        // Not "next spoof on server join": there is no packet hook, so a join is not observable.
+        else if (autoJoin_.load()) snap_.statusLine = "Ready, no ID applied yet";
         else snap_.statusLine = "Ready";
     } else {
         snap_.statusLine.clear();

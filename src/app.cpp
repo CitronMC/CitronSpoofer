@@ -6,6 +6,7 @@
 #include "imgui_internal.h"
 #include <windows.h>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <string>
@@ -88,11 +89,44 @@ void IconEye(ImVec2 c, ImU32 col, bool off) {
     cui::CircleF(c, 2.2f, col);
     if (off) cui::Line(ImVec2(c.x - 8, c.y - 6), ImVec2(c.x + 8, c.y + 6), col, 1.4f);
 }
-void IconReroll(ImVec2 c, ImU32 col) {
-    cui::DL()->PathArcTo(cui::S(c), 7.f, -1.2f, 3.6f, 20);
-    cui::DL()->PathStroke(col, 0, 1.5f);
-    cui::Line(ImVec2(c.x + 2.5f, c.y - 7), ImVec2(c.x + 7, c.y - 6), col, 1.5f);
-    cui::Line(ImVec2(c.x + 7, c.y - 6), ImVec2(c.x + 6, c.y - 1.5f), col, 1.5f);
+constexpr float kPi = 3.14159265f;
+
+// The design's icon atlas is Lucide at a 24 box, 1.6 stroke, round joins. These are drawn to the same
+// proportions so the glyphs read like the rest of the set instead of like hand-rolled approximations.
+
+// Lucide "settings": a toothed ring around a hub.
+void IconGear(ImVec2 c, float px, ImU32 col) {
+    const float th = 1.6f;
+    const float body = px * 0.30f;   // the lobed outline
+    const float tip  = px * 0.42f;   // tooth tips
+    const float hub  = px * 0.125f;  // Lucide's r=3 of 24
+    cui::Circle(c, body, col, th, 28);
+    for (int i = 0; i < 8; ++i) {
+        const float a = (float)i * (kPi / 4.f) + kPi / 8.f;
+        const float ca = std::cos(a), sa = std::sin(a);
+        cui::Line(ImVec2(c.x + ca * (body - 0.6f), c.y + sa * (body - 0.6f)),
+                  ImVec2(c.x + ca * tip,           c.y + sa * tip), col, th + 0.4f);
+    }
+    cui::Circle(c, hub, col, th, 16);
+}
+
+// Lucide "refresh": two opposed arcs, each with an arrow head on its leading end.
+void IconRefresh(ImVec2 c, float px, ImU32 col) {
+    const float th = 1.6f, R = px * 0.32f;
+    ImDrawList* dl = cui::DL();
+    const ImVec2 s = cui::S(c);
+    dl->PathArcTo(s, R, kPi * 1.15f, kPi * 1.95f, 22); dl->PathStroke(col, 0, th);
+    dl->PathArcTo(s, R, kPi * 0.15f, kPi * 0.95f, 22); dl->PathStroke(col, 0, th);
+    auto head = [&](float ang) {
+        const float ca = std::cos(ang), sa = std::sin(ang);
+        const ImVec2 p(c.x + ca * R, c.y + sa * R);
+        const float w = px * 0.15f;
+        const ImVec2 t(p.x - sa * w * 1.6f, p.y + ca * w * 1.6f);   // along the tangent
+        dl->AddTriangleFilled(cui::S(t), cui::S(ImVec2(p.x + ca * w, p.y + sa * w)),
+                              cui::S(ImVec2(p.x - ca * w, p.y - sa * w)), col);
+    };
+    head(kPi * 1.95f);
+    head(kPi * 0.95f);
 }
 
 std::string ClipboardText() {
@@ -208,7 +242,7 @@ App::View App::BuildView() {
         bool hidden = scene_ == Scene::Hidden;
         v.currentId = hidden ? Mask(cur) : cur;
         v.autoToggle = true;
-        v.autoStatus = scene_ == Scene::AutoApplied ? "Spoof applied, reconnect to use it" : "Ready, next spoof on server join";
+        v.autoStatus = scene_ == Scene::AutoApplied ? "Spoof applied, reconnect to use it" : "Ready, no ID applied yet";
         v.newId = "7f3a9c1e5b2d48e0a6c4f19b3d7e2a58";
         if (scene_ == Scene::ManualApplied) v.resultText = "Spoof applied, reconnect to use it";
         if (scene_ == Scene::Zero) { v.resultText = "Current ID not found in memory"; v.resultWarn = true; v.zero = true; v.applyLabel = "Apply again"; }
@@ -341,7 +375,7 @@ void App::WindowControls(platform::Window& win) {
 
     cui::Hit hg = cui::Item("gear", ImVec2(gearX, cy - BS / 2), ImVec2(gearX + BS, cy + BS / 2));
     if (hg.hovered || settingsOpen_) cui::Rect(ImVec2(gearX, cy - BS/2), ImVec2(gearX + BS, cy + BS/2), IM_COL32(0xff,0xff,0xff,0x10), 6.f);
-    cui::IconSettings(ImVec2(gearX + BS/2, cy), (hg.hovered || settingsOpen_) ? col::TextBody : col::TextDim);
+    IconGear(ImVec2(gearX + BS/2, cy), 16.f, (hg.hovered || settingsOpen_) ? col::TextBody : col::TextDim);
     if (hg.clicked) settingsOpen_ = !settingsOpen_;
 
     cui::Hit hm = cui::Item("win_min", ImVec2(minX, cy - BS/2), ImVec2(minX + BS, cy + BS/2));
@@ -497,7 +531,7 @@ void App::MemoryManual(const View& v, float x, float top) {
         cui::Line(ImVec2(x + 14 + cw + 1, y + 10), ImVec2(x + 14 + cw + 1, y + 30), col::TextInput, 1.f);
     }
     if (IconSlot("reroll", ImVec2(x + fw + 20, y + fh/2)).clicked) { manualBuf_ = spoof::GenerateDeviceId(); editingField_ = false; }
-    IconReroll(ImVec2(x + fw + 20, y + fh/2), col::TextDim);
+    IconRefresh(ImVec2(x + fw + 20, y + fh/2), 16.f, col::TextDim);
     if (!valid) cui::Text(Font::BodySm, 13.f, ImVec2(x + fw + 44, y + fh/2 - 8), col::Danger,
                           (std::to_string(manualBuf_.size()) + " of 32 characters").c_str());
 
@@ -597,43 +631,26 @@ void App::Footer(const View& v) {
     cui::Line(ImVec2(x, y), ImVec2(right, y), col::HairlineW, 1.f);
     float ty = y + 15.f;
     if (v.showDiskRow) {
+        // No chevron: this row does not expand, so the affordance was promising something it never did.
         cui::Text(Font::Body, 14.f, ImVec2(x, ty), col::TextBody, "Disk identity");
-        char s[64]; std::snprintf(s, sizeof(s), "%d versions, %d identity files", v.versions ? v.versions : 0, v.files);
-        // versions/files may be zero when memory is primary and we have not scanned disk; show a hint instead
         cui::Text(Font::Body, 14.f, ImVec2(x + 110, ty), col::TextDim, "Close Minecraft to clean identity files");
-        cui::Hit hr = cui::Item("footDisk", ImVec2(right - 200, y), ImVec2(right, y + 44));
-        (void)hr; (void)s;
-        cui::Chevron(ImVec2(right - 6, ty + 6), 0.f, col::TextDim);
     } else {
         cui::Text(Font::Body, 14.f, ImVec2(x, ty), col::TextBody, "Device ID");
         cui::Text(Font::Body, 14.f, ImVec2(x + 110, ty), col::TextDim, "Start Minecraft to spoof in memory");
-        cui::Chevron(ImVec2(right - 6, ty + 6), 0.f, col::TextDim);
     }
 }
 
 // ── settings popover ─────────────────────────────────────────────────────────
 void App::SettingsPopover() {
     const float w = 310.f, x = WinW - 12.f - w, y = 48.f;
-    // click-away catcher
-    if (cui::Item("settingsScrim", ImVec2(0, 0), ImVec2(WinW, WinH)).clicked) settingsOpen_ = false;
-    float h = 6 + 46 * 4 + 40 + 12;
+    // The "Auto spoof trigger / On server join" row is gone: there is no packet hook, so nothing here
+    // can actually observe a server join, and a setting that names a trigger it cannot detect is a lie.
+    const float h = 6.f + 46.f * 3 + 12.f;
     cui::Rect(ImVec2(x, y), ImVec2(x + w, y + h), IM_COL32(0x12, 0x16, 0x0e, 0xff), 12.f);
     cui::RectBorder(ImVec2(x, y), ImVec2(x + w, y + h), col::InsetBorder, 12.f, 1.f);
     float px = x + 18.f, rw = x + w - 18.f;
     float ry = y + 6.f;
     auto rowLabel = [&](const char* s){ cui::Text(Font::Body, 14.f, ImVec2(px, ry + 14), col::TextBody, s); };
-
-    // Auto spoof trigger (cycles join/startup)
-    rowLabel("Auto spoof trigger");
-    { const char* t = triggerOnJoin_ ? "On server join" : "On startup";
-      float cw = cui::Measure(Font::BodySm, 13.f, t).x + 34.f;
-      float cx = rw - cw;
-      cui::Rect(ImVec2(cx, ry + 8), ImVec2(rw, ry + 38), col::InsetBg, 8.f);
-      cui::RectBorder(ImVec2(cx, ry + 8), ImVec2(rw, ry + 38), col::InsetBorder, 8.f, 1.f);
-      cui::Text(Font::BodySm, 13.f, ImVec2(cx + 10, ry + 16), col::TextInput, t);
-      cui::Chevron(ImVec2(rw - 12, ry + 24), 0.f, col::TextDim);
-      if (cui::Item("trigSel", ImVec2(cx, ry + 8), ImVec2(rw, ry + 38)).clicked) triggerOnJoin_ = !triggerOnJoin_; }
-    ry += 46.f;
 
     rowLabel("Spoof now hotkey");
     { const char* hk = "Ctrl + Shift + R";
@@ -653,11 +670,17 @@ void App::SettingsPopover() {
         if (hwnd_) SetWindowPos(hwnd_, alwaysOnTop_ ? HWND_TOPMOST : HWND_NOTOPMOST, 0,0,0,0, SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE);
         SaveConfig();
     }
-    ry += 46.f;
 
-    cui::Line(ImVec2(px, ry + 4), ImVec2(rw, ry + 4), col::HairlineW, 1.f);
-    char ver[48]; std::snprintf(ver, sizeof(ver), "Citron Spoofer v%s", kVersionName);
-    cui::Text(Font::BodySm, 13.f, ImVec2(px, ry + 14), col::TextDim, ver);
+    // Close on a click outside the panel. A full-window scrim ITEM used to do this, but it was
+    // registered before the controls above, so it swallowed every click aimed at a toggle and the
+    // whole popup closed instead. A plain bounds test cannot steal input. The gear is excluded
+    // because it already owns the open/close toggle.
+    const float BS = 28.f, cy = TitleH * 0.5f;
+    const float gearX = WinW - 12.f - BS - 4.f - BS - 8.f - BS;
+    const bool overGear = Contains(ImVec2(gearX, cy - BS / 2), ImVec2(gearX + BS, cy + BS / 2));
+    if (ImGui::IsMouseClicked(0) && !overGear &&
+        !Contains(ImVec2(x, y), ImVec2(x + w, y + h)))
+        settingsOpen_ = false;
 }
 
 // ── delete confirmation ──────────────────────────────────────────────────────
