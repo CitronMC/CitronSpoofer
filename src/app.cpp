@@ -117,6 +117,42 @@ std::string ClipboardText() {
     return out;
 }
 
+// A printable name for a virtual key. GetKeyNameText is LOCALISED, so on this machine it can hand
+// back bytes the font atlas has no glyph for; anything outside plain ASCII falls back to a number.
+std::string KeyLabel(int vk) {
+    if ((vk >= 'A' && vk <= 'Z') || (vk >= '0' && vk <= '9')) return std::string(1, (char)vk);
+    if (vk >= VK_F1 && vk <= VK_F24) { char b[8]; std::snprintf(b, sizeof(b), "F%d", vk - VK_F1 + 1); return b; }
+    switch (vk) {
+        case VK_SPACE:  return "Space";
+        case VK_TAB:    return "Tab";
+        case VK_RETURN: return "Enter";
+        case VK_BACK:   return "Backspace";
+        case VK_INSERT: return "Insert";
+        case VK_DELETE: return "Delete";
+        case VK_HOME:   return "Home";
+        case VK_END:    return "End";
+        case VK_PRIOR:  return "PageUp";
+        case VK_NEXT:   return "PageDown";
+        case VK_LEFT:   return "Left";
+        case VK_RIGHT:  return "Right";
+        case VK_UP:     return "Up";
+        case VK_DOWN:   return "Down";
+        case VK_XBUTTON1: return "Mouse4";
+        case VK_XBUTTON2: return "Mouse5";
+        default: break;
+    }
+    const UINT sc = MapVirtualKeyA((UINT)vk, MAPVK_VK_TO_VSC);
+    char name[64] = {};
+    if (sc && GetKeyNameTextA((LONG)(sc << 16), name, sizeof(name)) && name[0]) {
+        bool ascii = true;
+        for (const char* p = name; *p; ++p)
+            if ((unsigned char)*p > 0x7E || (unsigned char)*p < 0x20) { ascii = false; break; }
+        if (ascii) return name;
+    }
+    char b[16]; std::snprintf(b, sizeof(b), "Key %d", vk);
+    return b;
+}
+
 std::string Mask(const std::string& id) {
     if (id.size() < 8) return id;
     return id.substr(0, 4) + std::string(id.size() - 8, '*') + id.substr(id.size() - 4);
@@ -334,28 +370,51 @@ void App::PrimarySurface(const View& v) {
     // No card. There is only one panel, so boxing it off from nothing just drew a border and a second
     // background colour around the whole window's content; the content now sits on the window itself.
     const float ix = 28.f, iy = TitleH + 24.f;
-    switch (v.surface) {
-        case View::Surface::Auto:        MemoryAuto(v, ix, iy); break;
-        case View::Surface::Manual:      MemoryManual(v, ix, iy); break;
-        case View::Surface::Waiting:     WaitingCard(ix, iy); break;
-        case View::Surface::Unsupported: UnsupportedCard(v, ix, iy); break;
-    }
+    if (v.surface == View::Surface::Waiting)     { WaitingCard(ix, iy); return; }
+    if (v.surface == View::Surface::Unsupported) { UnsupportedCard(v, ix, iy); return; }
+
+    // Drive the switch from the VIEW, never the member: a forced --scene sets the surface without
+    // touching manualTab_, so reading the member made every manual scene render the auto panel.
+    const bool wantManual = v.surface == View::Surface::Manual;
+    TabBar(ix, iy, wantManual);
+
+    // Only the body animates. It slides a little and crosses through the window background, swapping
+    // panels at the midpoint so just one is ever drawn (two at once would fight over hit testing).
+    const float bodyTop = iy + 30.f;
+    const float phase   = cui::Anim("tabPhase", wantManual ? 1.f : 0.f, 18.f);
+    const bool  manual  = phase >= 0.5f;
+    const float vis     = std::fabs(phase - 0.5f) * 2.f;              // 1 settled, 0 at the swap
+    const float slide   = (manual ? (1.f - phase) : -phase) * 44.f;
+
+    if (manual) MemoryManual(v, ix + slide, bodyTop);
+    else        MemoryAuto(v, ix + slide, bodyTop);
+
+    // The content sits directly on the window, so painting the background over it at 1-vis is a real
+    // cross-fade without threading an alpha argument through every draw call.
+    const int fade = (int)((1.f - vis) * 255.f);
+    if (fade > 2)
+        cui::Rect(ImVec2(2, bodyTop - 10), ImVec2(WinW - 2, WinH - 2),
+                  (col::WindowBg & 0x00FFFFFFu) | ((ImU32)fade << 24));
 }
 
 // heading plus the Auto | Manual tab switch on the right
-void App::MemoryAuto(const View& v, float x, float top) {
+// Heading plus the Auto | Manual switch. Drawn outside the animated body, so the control you just
+// clicked stays still while the panel beneath it transitions.
+void App::TabBar(float x, float top, bool manual) {
     cui::Text(Font::Title, 15.f, ImVec2(x, top), col::TextName, "Device ID");
-    float tabsRight = WinW - 28.f;
-    float mW = cui::Measure(Font::BodySm, 13.f, "Manual").x;
-    float aW = cui::Measure(Font::BodySm, 13.f, "Auto").x;
-    float manX = tabsRight - mW, divX = manX - 14.f, autX = divX - 14.f - aW;
+    const float tabsRight = WinW - 28.f;
+    const float mW = cui::Measure(Font::BodySm, 13.f, "Manual").x;
+    const float aW = cui::Measure(Font::BodySm, 13.f, "Auto").x;
+    const float manX = tabsRight - mW, divX = manX - 14.f, autX = divX - 14.f - aW;
     if (cui::Item("tabAuto", ImVec2(autX, top - 2), ImVec2(autX + aW, top + 16)).clicked) manualTab_ = false;
-    cui::Text(Font::BodySm, 13.f, ImVec2(autX, top), col::TextName, "Auto");
+    cui::Text(Font::BodySm, 13.f, ImVec2(autX, top), manual ? col::TextDim : col::TextName, "Auto");
     cui::Line(ImVec2(divX, top + 1), ImVec2(divX, top + 13), col::HairlineW, 1.f);
     if (cui::Item("tabManual", ImVec2(manX, top - 2), ImVec2(manX + mW, top + 16)).clicked) manualTab_ = true;
-    cui::Text(Font::BodySm, 13.f, ImVec2(manX, top), col::TextDim, "Manual");
+    cui::Text(Font::BodySm, 13.f, ImVec2(manX, top), manual ? col::TextName : col::TextDim, "Manual");
+}
 
-    float y = top + 30.f;
+void App::MemoryAuto(const View& v, float x, float top) {
+    float y = top;
     if (cui::Toggle("autoTog", ImVec2(x, y), v.autoToggle)) engine_.SetAutoJoin(!v.autoToggle);
     cui::Text(Font::TitleLg, 17.f, ImVec2(x + 54, y - 2), col::TextName,
               v.autoToggle ? "Spoofing automatically" : "Auto spoof off");
@@ -390,18 +449,7 @@ void App::MemoryAuto(const View& v, float x, float top) {
 }
 
 void App::MemoryManual(const View& v, float x, float top) {
-    cui::Text(Font::Title, 15.f, ImVec2(x, top), col::TextName, "Device ID");
-    float tabsRight = WinW - 28.f;
-    float mW = cui::Measure(Font::BodySm, 13.f, "Manual").x;
-    float aW = cui::Measure(Font::BodySm, 13.f, "Auto").x;
-    float manX = tabsRight - mW, divX = manX - 14.f, autX = divX - 14.f - aW;
-    if (cui::Item("tabAuto2", ImVec2(autX, top - 2), ImVec2(autX + aW, top + 16)).clicked) manualTab_ = false;
-    cui::Text(Font::BodySm, 13.f, ImVec2(autX, top), col::TextDim, "Auto");
-    cui::Line(ImVec2(divX, top + 1), ImVec2(divX, top + 13), col::HairlineW, 1.f);
-    if (cui::Item("tabManual2", ImVec2(manX, top - 2), ImVec2(manX + mW, top + 16)).clicked) manualTab_ = true;
-    cui::Text(Font::BodySm, 13.f, ImVec2(manX, top), col::TextName, "Manual");
-
-    float y = top + 26.f;
+    float y = top;
     cui::Text(Font::BodySm, 13.f, ImVec2(x, y), col::TextDim, "Current");
     y += 20.f;
     cui::Text(Font::Mono, 16.f, ImVec2(x, y), col::TextInput, v.currentId.c_str());
@@ -489,10 +537,43 @@ void App::SettingsPopover() {
     float ry = y + 6.f;
     auto rowLabel = [&](const char* s){ cui::Text(Font::Body, 14.f, ImVec2(px, ry + 14), col::TextBody, s); };
 
+    // Capture runs before the chip is drawn so the new binding shows the same frame it is pressed.
+    // Mouse buttons are skipped: the click that starts capture would otherwise bind itself.
+    if (hotkeyListening_) {
+        if (GetAsyncKeyState(VK_ESCAPE) & 0x8000) {
+            hotkeyListening_ = false;                      // cancel, keep whatever was bound
+        } else {
+            for (int vk = 0x08; vk <= 0xFE; ++vk) {
+                if (vk == VK_CONTROL || vk == VK_SHIFT || vk == VK_MENU) continue;
+                if (vk == VK_LCONTROL || vk == VK_RCONTROL || vk == VK_LSHIFT || vk == VK_RSHIFT) continue;
+                if (vk == VK_LMENU || vk == VK_RMENU || vk == VK_LWIN || vk == VK_RWIN) continue;
+                if (vk == VK_LBUTTON || vk == VK_RBUTTON || vk == VK_MBUTTON) continue;
+                if (!(GetAsyncKeyState(vk) & 0x8000)) continue;
+                hotkeyVk_ = vk;
+                hotkeyMods_ = 0;
+                if (GetAsyncKeyState(VK_CONTROL) & 0x8000) hotkeyMods_ |= 1;
+                if (GetAsyncKeyState(VK_SHIFT)   & 0x8000) hotkeyMods_ |= 2;
+                if (GetAsyncKeyState(VK_MENU)    & 0x8000) hotkeyMods_ |= 4;
+                hotkeyListening_ = false;
+                SaveConfig();
+                break;
+            }
+        }
+    }
+
     rowLabel("Spoof now hotkey");
-    { const char* hk = "Ctrl + Shift + R";
-      float hw = cui::Measure(Font::Mono, 12.f, hk).x;
-      cui::Text(Font::Mono, 12.f, ImVec2(rw - 40 - 12 - hw, ry + 15), hotkeyOn_ ? col::TextBody : col::TextFaint, hk);
+    { const std::string hk = hotkeyListening_ ? std::string("Press a key") : HotkeyName();
+      float cw = cui::Measure(Font::Mono, 12.f, hk.c_str()).x + 20.f;
+      if (cw < 62.f) cw = 62.f;
+      const float cx = rw - 40.f - 12.f - cw;
+      const ImVec2 a(cx, ry + 11), b(cx + cw, ry + 35);
+      cui::Hit hit = cui::Item("hkChip", a, b);
+      cui::Rect(a, b, col::InsetBg, 7.f);
+      cui::RectBorder(a, b, hotkeyListening_ ? AccentA(0.75f) : col::InsetBorder, 7.f, 1.f);
+      cui::TextBox(Font::Mono, 12.f, a, b,
+                   hotkeyListening_ ? Accent() : (hotkeyOn_ ? col::TextBody : col::TextFaint),
+                   hk.c_str(), 0.5f, 0.5f);
+      if (hit.clicked) hotkeyListening_ = true;
       if (cui::Toggle("hkTog", ImVec2(rw - 40, ry + 12), hotkeyOn_)) { hotkeyOn_ = !hotkeyOn_; SaveConfig(); } }
     ry += 46.f;
 
@@ -523,8 +604,10 @@ void App::SettingsPopover() {
     const float BS = 28.f, cy = TitleH * 0.5f;
     const float gearX = WinW - 12.f - BS - 4.f - BS - 8.f - BS;
     const bool overGear = Contains(ImVec2(gearX, cy - BS / 2), ImVec2(gearX + BS, cy + BS / 2));
-    if (ImGui::IsMouseClicked(0) && !overGear && !Contains(ImVec2(x, y), ImVec2(x + w, y + h)))
+    if (ImGui::IsMouseClicked(0) && !overGear && !Contains(ImVec2(x, y), ImVec2(x + w, y + h))) {
         settingsOpen_ = false;
+        hotkeyListening_ = false;   // a click elsewhere abandons an in-progress capture
+    }
 }
 
 void App::DrawToast() {
@@ -539,10 +622,24 @@ void App::DrawToast() {
 // ── helpers ──────────────────────────────────────────────────────────────────
 void App::SetToast(const std::string& msg) { toast_ = msg; toastUntil_ = NowMs() + 2000; }
 
+std::string App::HotkeyName() const {
+    if (hotkeyVk_ == 0) return "None";
+    std::string s;
+    if (hotkeyMods_ & 1) s += "Ctrl + ";
+    if (hotkeyMods_ & 2) s += "Shift + ";
+    if (hotkeyMods_ & 4) s += "Alt + ";
+    return s + KeyLabel(hotkeyVk_);
+}
+
 void App::PollHotkey() {
-    if (!hotkeyOn_) { hotkeyPrev_ = false; return; }
-    bool down = (GetAsyncKeyState(VK_CONTROL) & 0x8000) && (GetAsyncKeyState(VK_SHIFT) & 0x8000) &&
-                (GetAsyncKeyState('R') & 0x8000);
+    // Never fire while the bind is being captured, or pressing the new key would also spoof.
+    if (!hotkeyOn_ || hotkeyVk_ == 0 || hotkeyListening_) { hotkeyPrev_ = false; return; }
+    const bool ctrl  = (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0;
+    const bool shift = (GetAsyncKeyState(VK_SHIFT)   & 0x8000) != 0;
+    const bool alt   = (GetAsyncKeyState(VK_MENU)    & 0x8000) != 0;
+    // Exact match, so a bare R does not fire a binding of Ctrl+R and vice versa.
+    const bool modsOk = ctrl == !!(hotkeyMods_ & 1) && shift == !!(hotkeyMods_ & 2) && alt == !!(hotkeyMods_ & 4);
+    const bool down = modsOk && (GetAsyncKeyState(hotkeyVk_) & 0x8000) != 0;
     if (down && !hotkeyPrev_) { engine_.SpoofNow(); SetToast("Sweeping memory..."); }
     hotkeyPrev_ = down;
 }
@@ -569,6 +666,8 @@ void App::LoadConfig() {
         if (std::sscanf(line, "%63[^=]=%d", key, &val) == 2) {
             const std::string k = key;
             if (k == "hotkey")             hotkeyOn_ = val;
+            else if (k == "hotkeyVk")      hotkeyVk_ = val;
+            else if (k == "hotkeyMods")    hotkeyMods_ = val;
             else if (k == "launchWithWin") launchWithWin_ = val;
             else if (k == "hideId")        hideId_ = val;
         }
@@ -580,6 +679,8 @@ void App::SaveConfig() {
     FILE* f = std::fopen(paths::ConfigPath().c_str(), "w");
     if (!f) return;
     std::fprintf(f, "hotkey=%d\n", hotkeyOn_ ? 1 : 0);
+    std::fprintf(f, "hotkeyVk=%d\n", hotkeyVk_);
+    std::fprintf(f, "hotkeyMods=%d\n", hotkeyMods_);
     std::fprintf(f, "launchWithWin=%d\n", launchWithWin_ ? 1 : 0);
     std::fprintf(f, "hideId=%d\n", hideId_ ? 1 : 0);
     std::fclose(f);

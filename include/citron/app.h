@@ -41,7 +41,10 @@ private:
     unsigned long long toastUntil_ = 0;
 
     // settings (persisted)
-    bool  hotkeyOn_      = true;     // Ctrl+Shift+R -> spoof now
+    bool  hotkeyOn_      = true;     // spoof-now hotkey enabled
+    int   hotkeyVk_      = 'R';      // virtual-key code, 0 = unbound
+    int   hotkeyMods_    = 1 | 2;    // bit1 Ctrl, bit2 Shift, bit4 Alt
+    bool  hotkeyListening_ = false;  // capturing the next key press
     bool  launchWithWin_ = false;
 
     HWND  hwnd_ = nullptr;
@@ -55,6 +58,7 @@ private:
     void StatusPill(const View& v);
     void WindowControls(platform::Window& win);
     void PrimarySurface(const View& v);
+    void TabBar(float x, float top, bool manual);
     void MemoryAuto(const View& v, float x, float top);
     void MemoryManual(const View& v, float x, float top);
     void WaitingCard(float x, float top);
@@ -66,6 +70,7 @@ private:
     void SaveConfig();
     void ApplyLaunchWithWindows(bool on);
     void PollHotkey();
+    std::string HotkeyName() const;
     void SetToast(const std::string& msg);
 };
 
