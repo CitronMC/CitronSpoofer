@@ -16,16 +16,20 @@ replaces all of them, in both ASCII and UTF-16. A spoof takes effect on your nex
 3. **Reconnect to the server** for it to take effect.
 4. **Manual** lets you type or paste a specific id and apply that instead.
 
-Auto keeps **one id for the session**: once a spoof is applied it re-pins the same id if the game
-re-derives the original. It does not roll a new id on its own, because a device id that changes every
-few seconds is itself a flag. A new id comes from an explicit Spoof now.
+Auto rolls a **new id on every server join**, and re-pins that id if the game re-derives the original
+while you are playing. Attaching to a game already in progress is deliberately not treated as a join,
+so it never rewrites anything the moment it starts: the first write comes from a join or from Spoof
+now.
 
 If it cannot attach, run it as administrator.
 
-### It does not detect server joins
+### How it detects a server join
 
-There is no packet hook, so a server join is not observable from outside the process. Tools that do
-detect joins read RakNet packets by injecting into Minecraft, which this one deliberately does not do.
+Without injecting there is no packet hook, so it watches the `ServerAddress` string that Bedrock's
+client data carries in memory. That field exists around the login handshake and is cleared once you
+are in, so it going from empty to a host is a join, and rejoining the same server works for the same
+reason. Tools that detect joins by reading RakNet packets do it by injecting into Minecraft, which
+this one deliberately does not do.
 
 ## Building
 
@@ -56,7 +60,10 @@ gear outline from its SVG path.
   are in memory. `--probe=spoof` also performs one test spoof and reports before/after counts.
 - `CitronSpoofer.exe --find=<32hex>[,<32hex>...]` counts each id's copies as ASCII, upper case, UTF-16
   and dashed across every readable region. This is the way to answer "did the spoof actually land":
-  if your real id reports 0 ASCII copies, it is gone from the game.
+  your real id has to read 0 in **every** column, not just ASCII, since a UTF-16 copy is a real leak.
+  A non-hex argument is searched literally, which is how to check a JSON key exists at all.
+- `CitronSpoofer.exe --servers` dumps every `ServerAddress` occurrence with its address and value,
+  empty ones included, for seeing exactly what the join watcher is looking at.
 
 ## License
 
