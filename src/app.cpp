@@ -538,16 +538,20 @@ void App::SettingsPopover() {
     auto rowLabel = [&](const char* s){ cui::Text(Font::Body, 14.f, ImVec2(px, ry + 14), col::TextBody, s); };
 
     // Capture runs before the chip is drawn so the new binding shows the same frame it is pressed.
-    // Mouse buttons are skipped: the click that starts capture would otherwise bind itself.
     if (hotkeyListening_) {
         if (GetAsyncKeyState(VK_ESCAPE) & 0x8000) {
-            hotkeyListening_ = false;                      // cancel, keep whatever was bound
+            hotkeyVk_ = 0;                  // Escape clears the bind
+            hotkeyMods_ = 0;
+            hotkeyListening_ = false;
+            SaveConfig();
         } else {
-            for (int vk = 0x08; vk <= 0xFE; ++vk) {
+            // Scan from 0x05 so Mouse4 / Mouse5 (XBUTTON1/2) can be bound. The three main mouse
+            // buttons sit below that and are therefore skipped, which is deliberate: the click that
+            // starts capture would otherwise bind itself instantly.
+            for (int vk = 0x05; vk <= 0xFE; ++vk) {
                 if (vk == VK_CONTROL || vk == VK_SHIFT || vk == VK_MENU) continue;
                 if (vk == VK_LCONTROL || vk == VK_RCONTROL || vk == VK_LSHIFT || vk == VK_RSHIFT) continue;
                 if (vk == VK_LMENU || vk == VK_RMENU || vk == VK_LWIN || vk == VK_RWIN) continue;
-                if (vk == VK_LBUTTON || vk == VK_RBUTTON || vk == VK_MBUTTON) continue;
                 if (!(GetAsyncKeyState(vk) & 0x8000)) continue;
                 hotkeyVk_ = vk;
                 hotkeyMods_ = 0;
@@ -555,6 +559,9 @@ void App::SettingsPopover() {
                 if (GetAsyncKeyState(VK_SHIFT)   & 0x8000) hotkeyMods_ |= 2;
                 if (GetAsyncKeyState(VK_MENU)    & 0x8000) hotkeyMods_ |= 4;
                 hotkeyListening_ = false;
+                // The key is still physically down at this moment. Seed the edge detector as already
+                // pressed so choosing a bind does not immediately spoof; it waits for a release first.
+                hotkeyPrev_ = true;
                 SaveConfig();
                 break;
             }
