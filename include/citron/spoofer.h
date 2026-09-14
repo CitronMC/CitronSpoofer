@@ -125,6 +125,7 @@ private:
     // server join catches copies the game rebuilt.
     std::vector<std::string> knownIds_;
     unsigned long long lastAutoSweepMs_ = 0;
+    unsigned long long lastManualMs_    = 0;   // rate limit for the hotkey and Spoof now
 
     // join watch: a change of ServerAddress is a join. The first observation only takes a baseline,
     // so attaching while already in a game does not count as one.

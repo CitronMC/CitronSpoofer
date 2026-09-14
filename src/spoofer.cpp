@@ -561,7 +561,15 @@ Snapshot Engine::Get() {
 }
 
 void Engine::SpoofNow() {
-    { std::lock_guard<std::mutex> g(mx_); queue_.push_back({ Act::SpoofNow, {} }); }
+    {
+        std::lock_guard<std::mutex> g(mx_);
+        // Rate limit. The hotkey is read globally with no focus check, so a modifier-less bind on a
+        // key the game uses (someone bound a bare D) fires on every press while walking, and each one
+        // would queue another full memory sweep. Nobody wants two sweeps 50 ms apart.
+        if (NowMs() - lastManualMs_ < 1000) return;
+        lastManualMs_ = NowMs();
+        queue_.push_back({ Act::SpoofNow, {} });
+    }
     cv_.notify_all();
 }
 
