@@ -45,6 +45,7 @@ private:
     int   hotkeyVk_      = 'R';      // virtual-key code, 0 = unbound
     int   hotkeyMods_    = 1 | 2;    // bit1 Ctrl, bit2 Shift, bit4 Alt
     bool  hotkeyListening_ = false;  // capturing the next key press
+    int   hotkeyPendingMod_ = 0;     // a lone modifier held during capture, bound when released
     bool  launchWithWin_ = false;
 
     HWND  hwnd_ = nullptr;

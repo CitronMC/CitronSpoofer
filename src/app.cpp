@@ -117,6 +117,12 @@ std::string ClipboardText() {
     return out;
 }
 
+bool IsModifierVk(int vk) {
+    return vk == VK_CONTROL || vk == VK_SHIFT || vk == VK_MENU ||
+           vk == VK_LCONTROL || vk == VK_RCONTROL || vk == VK_LSHIFT || vk == VK_RSHIFT ||
+           vk == VK_LMENU || vk == VK_RMENU || vk == VK_LWIN || vk == VK_RWIN;
+}
+
 // A printable name for a virtual key. GetKeyNameText is LOCALISED, so on this machine it can hand
 // back bytes the font atlas has no glyph for; anything outside plain ASCII falls back to a number.
 std::string KeyLabel(int vk) {
@@ -139,6 +145,9 @@ std::string KeyLabel(int vk) {
         case VK_DOWN:   return "Down";
         case VK_XBUTTON1: return "Mouse4";
         case VK_XBUTTON2: return "Mouse5";
+        case VK_CONTROL:  return "Ctrl";
+        case VK_SHIFT:    return "Shift";
+        case VK_MENU:     return "Alt";
         default: break;
     }
     const UINT sc = MapVirtualKeyA((UINT)vk, MAPVK_VK_TO_VSC);
@@ -542,28 +551,42 @@ void App::SettingsPopover() {
         if (GetAsyncKeyState(VK_ESCAPE) & 0x8000) {
             hotkeyVk_ = 0;                  // Escape clears the bind
             hotkeyMods_ = 0;
+            hotkeyPendingMod_ = 0;
             hotkeyListening_ = false;
             SaveConfig();
         } else {
+            auto bind = [&](int vk, int mods) {
+                hotkeyVk_ = vk;
+                hotkeyMods_ = mods;
+                hotkeyPendingMod_ = 0;
+                hotkeyListening_ = false;
+                // The key may still be physically down. Seed the edge detector as already pressed so
+                // choosing a bind does not itself spoof; it waits for a release first.
+                hotkeyPrev_ = true;
+                SaveConfig();
+            };
+
             // Scan from 0x05 so Mouse4 / Mouse5 (XBUTTON1/2) can be bound. The three main mouse
             // buttons sit below that and are therefore skipped, which is deliberate: the click that
             // starts capture would otherwise bind itself instantly.
-            for (int vk = 0x05; vk <= 0xFE; ++vk) {
-                if (vk == VK_CONTROL || vk == VK_SHIFT || vk == VK_MENU) continue;
-                if (vk == VK_LCONTROL || vk == VK_RCONTROL || vk == VK_LSHIFT || vk == VK_RSHIFT) continue;
-                if (vk == VK_LMENU || vk == VK_RMENU || vk == VK_LWIN || vk == VK_RWIN) continue;
-                if (!(GetAsyncKeyState(vk) & 0x8000)) continue;
-                hotkeyVk_ = vk;
-                hotkeyMods_ = 0;
-                if (GetAsyncKeyState(VK_CONTROL) & 0x8000) hotkeyMods_ |= 1;
-                if (GetAsyncKeyState(VK_SHIFT)   & 0x8000) hotkeyMods_ |= 2;
-                if (GetAsyncKeyState(VK_MENU)    & 0x8000) hotkeyMods_ |= 4;
-                hotkeyListening_ = false;
-                // The key is still physically down at this moment. Seed the edge detector as already
-                // pressed so choosing a bind does not immediately spoof; it waits for a release first.
-                hotkeyPrev_ = true;
-                SaveConfig();
-                break;
+            int key = 0;
+            for (int vk = 0x05; vk <= 0xFE && !key; ++vk)
+                if (!IsModifierVk(vk) && (GetAsyncKeyState(vk) & 0x8000)) key = vk;
+
+            if (key) {
+                int mods = 0;
+                if (GetAsyncKeyState(VK_CONTROL) & 0x8000) mods |= 1;
+                if (GetAsyncKeyState(VK_SHIFT)   & 0x8000) mods |= 2;
+                if (GetAsyncKeyState(VK_MENU)    & 0x8000) mods |= 4;
+                bind(key, mods);
+            } else {
+                // A lone modifier becomes the bind itself, but only once RELEASED. Binding it the
+                // moment it goes down would make Ctrl on the way to Ctrl+R bind Ctrl instead.
+                const int held = (GetAsyncKeyState(VK_CONTROL) & 0x8000) ? VK_CONTROL
+                               : (GetAsyncKeyState(VK_SHIFT)   & 0x8000) ? VK_SHIFT
+                               : (GetAsyncKeyState(VK_MENU)    & 0x8000) ? VK_MENU : 0;
+                if (held)                   hotkeyPendingMod_ = held;
+                else if (hotkeyPendingMod_) bind(hotkeyPendingMod_, 0);
             }
         }
     }
@@ -580,7 +603,7 @@ void App::SettingsPopover() {
       cui::TextBox(Font::Mono, 12.f, a, b,
                    hotkeyListening_ ? Accent() : (hotkeyOn_ ? col::TextBody : col::TextFaint),
                    hk.c_str(), 0.5f, 0.5f);
-      if (hit.clicked) hotkeyListening_ = true;
+      if (hit.clicked) { hotkeyListening_ = true; hotkeyPendingMod_ = 0; }
       if (cui::Toggle("hkTog", ImVec2(rw - 40, ry + 12), hotkeyOn_)) { hotkeyOn_ = !hotkeyOn_; SaveConfig(); } }
     ry += 46.f;
 
@@ -641,9 +664,14 @@ std::string App::HotkeyName() const {
 void App::PollHotkey() {
     // Never fire while the bind is being captured, or pressing the new key would also spoof.
     if (!hotkeyOn_ || hotkeyVk_ == 0 || hotkeyListening_) { hotkeyPrev_ = false; return; }
-    const bool ctrl  = (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0;
-    const bool shift = (GetAsyncKeyState(VK_SHIFT)   & 0x8000) != 0;
-    const bool alt   = (GetAsyncKeyState(VK_MENU)    & 0x8000) != 0;
+    bool ctrl  = (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0;
+    bool shift = (GetAsyncKeyState(VK_SHIFT)   & 0x8000) != 0;
+    bool alt   = (GetAsyncKeyState(VK_MENU)    & 0x8000) != 0;
+    // When the bind IS a modifier, that key being down is the press itself, not an extra modifier,
+    // so a bare Alt bind could otherwise never match its own requirement of Alt being up.
+    if (hotkeyVk_ == VK_CONTROL) ctrl  = false;
+    if (hotkeyVk_ == VK_SHIFT)   shift = false;
+    if (hotkeyVk_ == VK_MENU)    alt   = false;
     // Exact match, so a bare R does not fire a binding of Ctrl+R and vice versa.
     const bool modsOk = ctrl == !!(hotkeyMods_ & 1) && shift == !!(hotkeyMods_ & 2) && alt == !!(hotkeyMods_ & 4);
     const bool down = modsOk && (GetAsyncKeyState(hotkeyVk_) & 0x8000) != 0;
