@@ -103,6 +103,8 @@ Scene ParseScene(const char* v) {
         {"manual", Scene::Manual}, {"manualApplied", Scene::ManualApplied}, {"zero", Scene::Zero},
         {"hidden", Scene::Hidden}, {"waiting", Scene::Waiting},
         {"unsupported", Scene::Unsupported}, {"settings", Scene::Settings},
+        {"updateAvailable", Scene::UpdateAvailable}, {"updateDownloading", Scene::UpdateDownloading},
+        {"updateReady", Scene::UpdateReady}, {"updateFailed", Scene::UpdateFailed},
     };
     for (auto& e : map) if (!std::strncmp(v, e.n, std::strlen(e.n)) &&
                             (v[std::strlen(e.n)] == 0 || v[std::strlen(e.n)] == ' ')) return e.s;
@@ -240,8 +242,25 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
 
     const bool shotMode = std::strstr(cmd, "--shot") != nullptr;
 
+    // Started by an update's Restart: the old copy holds the single-instance mutex until it finishes
+    // shutting down, so wait for it first. Bounded, so a process that will not exit cannot leave the
+    // user with no spoofer at all.
+    if (const char* awaitArg = std::strstr(cmd, "--await-pid=")) {
+        if (const DWORD pid = (DWORD)std::strtoul(awaitArg + 12, nullptr, 10)) {
+            if (HANDLE previous = OpenProcess(SYNCHRONIZE, FALSE, pid)) {
+                WaitForSingleObject(previous, 10000);
+                CloseHandle(previous);
+            }
+        }
+    }
+
     static InstanceLease lease;
     if (!shotMode && !AcquireSingleInstance(lease)) return 0;
+
+    // Never in shot mode: a headless capture must not go online, let alone rename a new build over the
+    // exe it was started from. The guard stops the updater on every way out of WinMain.
+    struct UpdaterRun { bool on; ~UpdaterRun() { if (on) updater::Stop(); } } updaterRun{ !shotMode };
+    if (updaterRun.on) updater::Start();
 
     SetUnhandledExceptionFilter(CrashLogger);
     ImGui_ImplWin32_EnableDpiAwareness();

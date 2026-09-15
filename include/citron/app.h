@@ -1,8 +1,10 @@
-// Citron Spoofer — application shell. One fixed window (780x450), drawn in design space and scaled
+// Citron Spoofer - application shell. One fixed window (680x248), drawn in design space and scaled
 // to the physical window by the renderer, exactly like the Citron client.
 #pragma once
 #include "citron/platform.h"
 #include "citron/spoofer.h"
+#include "citron/updater.h"
+#include "citron/version.h"
 #include <string>
 
 namespace citron {
@@ -14,10 +16,13 @@ namespace layout {
     constexpr float TitleH = 52;
 }
 
-// Forced UI state for headless capture (--scene). Live = render the real engine state.
+// Forced UI state for headless capture (--scene). Live = render the real engine state. The Update*
+// scenes open settings with the update line forced into that stage, so every line the row can show
+// gets checked against the popover's width.
 enum class Scene {
     Live, Auto, AutoApplied, Hover, Manual, ManualApplied, Zero, Hidden,
-    Waiting, Unsupported, Settings
+    Waiting, Unsupported, Settings,
+    UpdateAvailable, UpdateDownloading, UpdateReady, UpdateFailed
 };
 
 class App {

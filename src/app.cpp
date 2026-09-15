@@ -246,7 +246,9 @@ App::View App::BuildView() {
             v.resultText = "Current ID not found in memory";
             v.resultWarn = true; v.zero = true; v.applyLabel = "Apply again";
         }
-        v.settingsOpen = scene_ == Scene::Settings;
+        v.settingsOpen = scene_ == Scene::Settings || scene_ == Scene::UpdateAvailable ||
+                         scene_ == Scene::UpdateDownloading || scene_ == Scene::UpdateReady ||
+                         scene_ == Scene::UpdateFailed;
     }
     return v;
 }
@@ -538,7 +540,7 @@ void App::UnsupportedCard(const View& v, float x, float top) {
 // ── settings popover ─────────────────────────────────────────────────────────
 void App::SettingsPopover() {
     const float w = 310.f, x = WinW - 12.f - w, y = 48.f;
-    const float h = 6.f + 46.f * 2 + 36.f;   // the links row needs 36, not a whole 58
+    const float h = 6.f + 46.f * 2 + 58.f + 36.f;   // the update row is two lines; links need 36
     cui::Rect(ImVec2(x, y), ImVec2(x + w, y + h), IM_COL32(0x12, 0x16, 0x0e, 0xff), 12.f);
     cui::RectBorder(ImVec2(x, y), ImVec2(x + w, y + h), col::InsetBorder, 12.f, 1.f);
     float px = x + 18.f, rw = x + w - 18.f;
@@ -611,6 +613,64 @@ void App::SettingsPopover() {
         launchWithWin_ = !launchWithWin_; ApplyLaunchWithWindows(launchWithWin_); SaveConfig();
     }
     ry += 46.f;
+
+    // Auto update: the switch, and a line saying what the updater has actually done, the same two
+    // pieces as Citron Lite's row, because a silent updater cannot be told apart from a broken one.
+    // A forced Update* scene stands in for the live state so every line can be captured headless.
+    {
+        using updater::Stage;
+        updater::Status u = updater::Get();
+        if (scene_ != Scene::Live) {
+            u = updater::Status{};
+            u.stage = Stage::UpToDate;
+            if (scene_ == Scene::UpdateAvailable)   { u.stage = Stage::Available;   u.latest = "1.2.0"; }
+            if (scene_ == Scene::UpdateDownloading) { u.stage = Stage::Downloading; u.latest = "1.2.0"; u.percent = 45; }
+            if (scene_ == Scene::UpdateReady)       { u.stage = Stage::Ready;       u.latest = "1.2.0"; }
+            if (scene_ == Scene::UpdateFailed)      { u.stage = Stage::Failed;      u.detail = "Could not reach the site"; }
+        }
+        cui::Text(Font::Body, 14.f, ImVec2(px, ry + 10), col::TextBody, "Auto update");
+        const bool on = updater::Enabled();
+        if (cui::Toggle("upTog", ImVec2(rw - 40, ry + 18), on)) updater::SetEnabled(!on);
+
+        char line[96];
+        const char* action = nullptr;
+        switch (u.stage) {
+            case Stage::Checking:    std::snprintf(line, sizeof line, "Checking for updates..."); break;
+            case Stage::UpToDate:    std::snprintf(line, sizeof line, "v%s, up to date", kVersionName); action = "Check again"; break;
+            case Stage::Available:   std::snprintf(line, sizeof line, "v%s is available", u.latest.c_str()); action = "Install"; break;
+            case Stage::Downloading: std::snprintf(line, sizeof line, "Downloading v%s, %d%%", u.latest.c_str(), u.percent); break;
+            case Stage::Ready:       std::snprintf(line, sizeof line, "v%s is ready", u.latest.c_str()); action = "Restart"; break;
+            case Stage::Failed:      std::snprintf(line, sizeof line, "%s", u.detail.empty() ? "Update check failed" : u.detail.c_str()); action = "Retry"; break;
+            default:                 std::snprintf(line, sizeof line, "Not checked yet"); action = "Check now"; break;
+        }
+        // The two states that want the user to do something are the two that get the accent.
+        const bool wants = u.stage == Stage::Available || u.stage == Stage::Ready;
+        const float fs = 12.5f, gap = 10.f, ty = ry + 32.f;
+        const float budget = rw - 40.f - 14.f - px;          // everything left of the toggle
+        std::string shown = line;
+        // Never run under the toggle: drop the action first, then shorten the line itself.
+        const float actW = action ? cui::Measure(Font::BodySm, fs, action).x : 0.f;
+        if (action && cui::Measure(Font::BodySm, fs, shown.c_str()).x + gap + actW > budget) action = nullptr;
+        if (cui::Measure(Font::BodySm, fs, shown.c_str()).x > budget) {
+            while (shown.size() > 1 && cui::Measure(Font::BodySm, fs, (shown + "...").c_str()).x > budget)
+                shown.pop_back();
+            shown += "...";
+        }
+        cui::Text(Font::BodySm, fs, ImVec2(px, ty), wants ? Accent() : col::TextDim, shown.c_str());
+        if (action) {
+            const float ax = px + cui::Measure(Font::BodySm, fs, shown.c_str()).x + gap;
+            cui::Hit ah = cui::Item("upAct", ImVec2(ax, ty - 3), ImVec2(ax + actW, ty + 18));
+            cui::Text(Font::BodySm, fs, ImVec2(ax, ty), ah.hovered ? col::TextHi : col::TextBody, action);
+            cui::Line(ImVec2(ax, ty + 16), ImVec2(ax + actW, ty + 16), IM_COL32(0x9a,0xa2,0x88,0x55), 1.f);
+            if (ah.clicked) {
+                if (u.stage == Stage::Available) updater::InstallNow();
+                // Quitting is what applies it: the copy just launched is waiting on this process.
+                else if (u.stage == Stage::Ready) { if (updater::RestartToApply()) PostQuitMessage(0); }
+                else updater::CheckNow();
+            }
+        }
+    }
+    ry += 58.f;
 
     // links, same set the Citron Launcher carries
     cui::Line(ImVec2(px, ry - 2), ImVec2(rw, ry - 2), col::HairlineW, 1.f);

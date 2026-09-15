@@ -16,12 +16,12 @@ set(IMGUI_SRC
 
 set(APP_SRC
   src/main.cpp src/platform_win32_dx11.cpp src/theme.cpp src/widgets.cpp src/model.cpp
-  src/logo.cpp src/app.cpp src/spoofer.cpp)
+  src/logo.cpp src/app.cpp src/spoofer.cpp src/updater.cpp)
 
 add_executable(CitronSpoofer WIN32 ${IMGUI_SRC} ${APP_SRC} citron.rc)
 target_include_directories(CitronSpoofer PRIVATE ${IMGUI} ${IMGUI}/backends include)
 target_link_libraries(CitronSpoofer PRIVATE
-  d3d11 dxgi d3dcompiler dwmapi gdi32 user32 ole32 imm32 shell32 version advapi32)
+  d3d11 dxgi d3dcompiler dwmapi gdi32 user32 ole32 imm32 shell32 version advapi32 winhttp bcrypt)
 
 add_custom_command(TARGET CitronSpoofer POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E make_directory $<TARGET_FILE_DIR:CitronSpoofer>/assets/fonts

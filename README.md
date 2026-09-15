@@ -31,12 +31,21 @@ are in, so it going from empty to a host is a join, and rejoining the same serve
 reason. Tools that detect joins by reading RakNet packets do it by injecting into Minecraft, which
 this one deliberately does not do.
 
+## Updates
+
+Download it from [citron.lol](https://citron.lol). With **Auto update** on (in Settings, on by
+default) it checks citron.lol at startup, downloads a newer build if there is one, checks it against
+the sha256 the site publishes, and swaps it in beside the running copy. **Restart**, or simply the next
+launch, runs it. With the switch off it never checks on its own, and **Check now** still works. It
+only ever downloads from citron.lol, and only the file the manifest there names.
+
 ## Building
 
 MinGW-w64 (g++ 13+), C++20:
 
 ```bash
 ./build_mingw.sh          # -> build/CitronSpoofer.exe
+./build_mingw.sh tests    # the update manifest tests
 ```
 
 or with MSVC via CMake:
@@ -50,11 +59,23 @@ The UI faces are compiled in, so the exe runs on its own. `tools/embed_fonts.py`
 `include/citron/font_data.h` after a font change, and `tools/gen_gear.py` regenerates the settings
 gear outline from its SVG path.
 
+### Publishing a release
+
+Bump `kVersion` and `kVersionName` in `include/citron/version.h` and build. Then stage the exe and
+its manifest into a CCC checkout, and deploy the site from `main`:
+
+```bash
+python tools/publish.py --site-dir <CCC checkout>/apps/website/public
+```
+
+Installed copies only take a release whose `kVersion` is higher than their own.
+
 ### Headless checks
 
 - `CitronSpoofer.exe --scene=<state> --shot=out.bmp` renders one UI state to a BMP without Minecraft
   (states: `auto`, `autoApplied`, `hover`, `manual`, `manualApplied`, `zero`, `hidden`, `waiting`,
-  `unsupported`, `settings`).
+  `unsupported`, `settings`, plus `updateAvailable`, `updateDownloading`, `updateReady` and
+  `updateFailed`, which open settings with the update line forced into that stage).
 - `CitronSpoofer.exe --probe` attaches to a running Minecraft and writes a read-only report
   (`%LOCALAPPDATA%\CitronSpoofer\spoofer-probe.json`): version, the id it found, and how many copies
   are in memory. `--probe=spoof` also performs one test spoof and reports before/after counts.
