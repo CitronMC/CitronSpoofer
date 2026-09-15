@@ -187,11 +187,53 @@ static std::string JsonStringAfter(const std::string& buf, const char* key) {
     return buf.substr(at, end - at);
 }
 
+// The device id held by Bedrock's telemetry common property "ClientId", or "".
+//
+// 1.16 only has the "ClientId":"<id>" JSON while a telemetry event is being serialized, so an attach
+// made late in a session found none and the panel sat on "reading..." for good. The property itself
+// lives for the whole session, as a map node measured on 1.16.0.2:
+//   +0x00  std::string key  "ClientId"   (small-string form: size 8, capacity 15)
+//   +0x20  std::string name "ClientId"   (the property repeats its own name)
+//   +0x40  Json::Value, a pointer to the id string, with type byte 4 (stringValue) at +0x48
+// Every field is checked and the target must be a NUL-terminated id, because whatever this returns
+// becomes the id the sweep rewrites everywhere: a looser match that latched onto some other GUID would
+// corrupt that GUID across the whole process. A build laid out differently returns "", which just
+// leaves the panel reading, as before.
+static std::string PropertyClientId(HANDLE h, const char* buf, size_t got) {
+    static const char kName[] = "ClientId";          // sizeof() includes the NUL an SSO buffer keeps
+    auto ssoName = [&](size_t at) {
+        unsigned long long size = 0, cap = 0;
+        std::memcpy(&size, buf + at + 16, 8);
+        std::memcpy(&cap,  buf + at + 24, 8);
+        return std::memcmp(buf + at, kName, sizeof(kName)) == 0 && size == 8 && cap == 15;
+    };
+    for (size_t from = 0;;) {
+        const size_t k = FindBytes(buf, got, kName, sizeof(kName), from);
+        if (k == (size_t)-1) return {};
+        from = k + 1;
+        if (k % 8 != 0 || got - k < 0x50 || !ssoName(k) || !ssoName(k + 0x20) || buf[k + 0x48] != 4)
+            continue;
+        unsigned long long p = 0;
+        std::memcpy(&p, buf + k + 0x40, 8);
+        char s[37] = {};
+        SIZE_T r = 0;
+        if (!ReadProcessMemory(h, (LPCVOID)(ULONG_PTR)p, s, sizeof(s), &r) || r != sizeof(s)) continue;
+        const size_t len = s[32] == '\0' ? 32 : s[36] == '\0' ? 36 : 0;
+        bool ok = len != 0;
+        for (size_t i = 0; ok && i < len; ++i) {
+            const bool dash = len == 36 && (i == 8 || i == 13 || i == 18 || i == 23);
+            ok = dash ? s[i] == '-' : IsHex(s[i]);
+        }
+        if (ok) return ExtractId(std::string(s, len));
+    }
+}
+
 MemIdentity ScanIdentity(unsigned long pid) {
     MemIdentity id;
     HANDLE h = Open(pid, kAccessRO);
     if (!h) return id;
 
+    std::string property;          // PropertyClientId's answer, used only if no JSON blob turns up
     MEMORY_BASIC_INFORMATION mbi{};
     unsigned char* addr = nullptr;
     std::vector<char> buf;
@@ -221,6 +263,7 @@ MemIdentity ScanIdentity(unsigned long pid) {
                         break;
                     }
                 }
+                if (property.empty()) property = PropertyClientId(h, buf.data(), got);
             }
         }
         unsigned char* next = (unsigned char*)mbi.BaseAddress + region;
@@ -228,6 +271,9 @@ MemIdentity ScanIdentity(unsigned long pid) {
         addr = next;
     }
     CloseHandle(h);
+    // The JSON blob wins whenever one exists, since it is what 1.26 is proven on. The property is the
+    // source left once 1.16 has freed its last serialized event.
+    if (id.deviceId.empty()) id.deviceId = property;
     return id;
 }
 
