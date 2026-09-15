@@ -445,8 +445,27 @@ int CountId(unsigned long pid, const std::string& id) {
     if (id.empty()) return 0;
     HANDLE h = Open(pid, kAccessRO);
     if (!h) return -1;
-    const char* needle = id.c_str();
-    const size_t nlen = id.size();
+    // Count every form the sweep would rewrite, so this number actually predicts a spoof. Counting
+    // only the hyphenless form reported 0 on 1.16 while 18 dashed copies sat there untouched.
+    std::vector<std::string> pats;
+    {
+        auto wide = [](const std::string& s) {
+            std::string w; w.reserve(s.size() * 2);
+            for (char c : s) { w += c; w += '\0'; }
+            return w;
+        };
+        pats.push_back(id);
+        pats.push_back(wide(id));
+        if (id.size() == 32) {
+            std::string d;
+            for (size_t i = 0; i < 32; ++i) {
+                if (i == 8 || i == 12 || i == 16 || i == 20) d += '-';
+                d += id[i];
+            }
+            pats.push_back(d);
+            pats.push_back(wide(d));
+        }
+    }
     int count = 0;
     MEMORY_BASIC_INFORMATION mbi{};
     unsigned char* addr = nullptr;
@@ -459,12 +478,14 @@ int CountId(unsigned long pid, const std::string& id) {
             if (buf.size() < region) buf.resize(region);   // grow only: re-zeroing up to 256 MB per
                                                            // region was most of the sweep's cost
             SIZE_T got = 0;
-            if (ReadProcessMemory(h, mbi.BaseAddress, buf.data(), region, &got) && got >= nlen) {
-                for (size_t i = 0; ; ) {
-                    const size_t at = FindBytes(buf.data(), got, needle, nlen, i);
-                    if (at == (size_t)-1) break;
-                    ++count;
-                    i = at + nlen;
+            if (ReadProcessMemory(h, mbi.BaseAddress, buf.data(), region, &got) && got) {
+                for (const auto& p : pats) {
+                    for (size_t i = 0; got >= p.size(); ) {
+                        const size_t at = FindBytes(buf.data(), got, p.c_str(), p.size(), i);
+                        if (at == (size_t)-1) break;
+                        ++count;
+                        i = at + p.size();
+                    }
                 }
             }
         }
@@ -491,11 +512,29 @@ int SweepReplace(unsigned long pid, const std::vector<std::string>& oldIds,
         for (char c : s) { w += c; w += '\0'; }
         return w;
     };
+    // 1.16 stores the device id as a DASHED uuid (36 chars), not the hyphenless 32 hex of 1.26. The
+    // scan strips the dashes and reports a clean id, so without these patterns the sweep searches for
+    // bytes that appear nowhere in the process, matches zero and silently does nothing. Dashed is
+    // still a same-length rewrite, so it stays an in-place overwrite.
+    auto dashed = [](const std::string& s) {
+        std::string d;
+        if (s.size() != 32) return d;
+        for (size_t i = 0; i < 32; ++i) {
+            if (i == 8 || i == 12 || i == 16 || i == 20) d += '-';
+            d += s[i];
+        }
+        return d;
+    };
     std::vector<Pair> pairs;
     for (const auto& id : oldIds) {
         if (id.size() != newId.size() || id == newId) continue;
         pairs.push_back({ id, newId });
         pairs.push_back({ wide(id), wide(newId) });
+        const std::string od = dashed(id), nd = dashed(newId);
+        if (!od.empty() && !nd.empty()) {
+            pairs.push_back({ od, nd });
+            pairs.push_back({ wide(od), wide(nd) });
+        }
     }
     if (pairs.empty()) { CloseHandle(h); return 0; }
     int written = 0;
