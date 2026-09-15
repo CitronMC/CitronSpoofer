@@ -20,7 +20,6 @@ namespace {
 
 ImU32 kAmber = IM_COL32(0xe5, 0xc1, 0x5a, 0xff);   // #e5c15a "not supported"
 
-const char* kUrlGithub  = "https://github.com/center2055/CitronSpoofer";
 const char* kUrlDiscord = "https://discord.gg/y3MVspPzKQ";
 const char* kUrlKofi    = "https://ko-fi.com/center2055";
 
@@ -616,9 +615,10 @@ void App::SettingsPopover() {
     // links, same set the Citron Launcher carries
     cui::Line(ImVec2(px, ry - 2), ImVec2(rw, ry - 2), col::HairlineW, 1.f);
     struct Link { const char* label; const char* url; };
-    const Link links[] = { { "GitHub", kUrlGithub }, { "Discord", kUrlDiscord }, { "Ko-fi", kUrlKofi } };
+    // No GitHub row while the repo is private: it would dead-end for anyone the exe is shared with.
+    const Link links[] = { { "Discord", kUrlDiscord }, { "Ko-fi", kUrlKofi } };
     float lx = px;
-    for (int i = 0; i < 3; ++i) {
+    for (int i = 0; i < (int)(sizeof(links) / sizeof(links[0])); ++i) {
         const float lw = cui::Measure(Font::BodySm, 13.f, links[i].label).x;
         cui::Hit lh = cui::Item(links[i].label, ImVec2(lx, ry + 6), ImVec2(lx + lw, ry + 26));
         cui::Text(Font::BodySm, 13.f, ImVec2(lx, ry + 9), lh.hovered ? col::TextBody : col::TextMute, links[i].label);
