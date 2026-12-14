@@ -2,8 +2,8 @@
 namespace citron {
 // Citron Lite's scheme: major * 100 + minor * 10 + patch. The updater only takes a published build
 // whose kVersion is higher than this, so bump it (and the name) before every tools/publish.py run.
-inline constexpr int         kVersion     = 110;
-inline constexpr const char* kVersionName = "1.1.0";
+inline constexpr int         kVersion     = 111;
+inline constexpr const char* kVersionName = "1.1.1";
 
 // Set only for the build that goes to citron.lol (SPOOF_OFFICIAL=1 ./build_mingw.sh). It turns auto
 // update on by default. A copy built from source starts with it off, because turning it on swaps that
