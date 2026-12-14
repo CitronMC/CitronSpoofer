@@ -6,9 +6,9 @@ both read. The version comes from include/citron/version.h, and the sha256 is ta
 bytes copied, which is what the updater checks the download against.
 
 Bump kVersion (and kVersionName) first: an installed copy only takes a release whose version is
-higher than its own.
+higher than its own. Build with SPOOF_OFFICIAL=1 ./build_mingw.sh, or this refuses the exe.
 
-    python tools/publish.py --site-dir <CCC checkout>/apps/website/public
+    python tools/publish.py --site-dir <website checkout>/apps/website/public
 """
 import argparse
 import hashlib
@@ -19,6 +19,8 @@ import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 URL = "https://citron.lol/CitronSpoofer.exe"
+# The VERSIONINFO "Comments" value citron.rc adds under CITRON_OFFICIAL_BUILD (resource strings are UTF-16).
+OFFICIAL_MARKER = "Official citron.lol build".encode("utf-16-le")
 
 
 def read_version():
@@ -33,7 +35,7 @@ def read_version():
 def main():
     parser = argparse.ArgumentParser(description="Stage a Citron Spoofer release for citron.lol.")
     parser.add_argument("--site-dir", required=True, type=pathlib.Path,
-                        help="apps/website/public of a CCC checkout")
+                        help="apps/website/public of a citron.lol website checkout")
     parser.add_argument("--exe", type=pathlib.Path, default=ROOT / "build" / "CitronSpoofer.exe")
     args = parser.parse_args()
 
@@ -44,6 +46,10 @@ def main():
     # publish one here too, rather than ship a manifest every installed copy will reject.
     if len(data) < 1 << 20:
         sys.exit(f"{args.exe} is {len(data)} bytes, too small to be a real build")
+    # A build without SPOOF_OFFICIAL=1 starts with auto update off, so publishing one would leave every
+    # copy that installs it no longer updating itself. citron.rc writes this marker into official builds.
+    if OFFICIAL_MARKER not in data:
+        sys.exit(f"{args.exe} is not an official build: rebuild with SPOOF_OFFICIAL=1 ./build_mingw.sh")
 
     version, name = read_version()
     manifest = {

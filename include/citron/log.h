@@ -1,5 +1,5 @@
-// Citron Lite — tiny append logger.  Off by default (normal users get no log file); opt in with
-// the --debug flag or a "debug.txt" marker in the data dir (see main.cpp).
+// Citron Spoofer: tiny append logger. Off by default (normal users get no log file); opt in with
+// the --debug flag (see main.cpp).
 #pragma once
 #include <string>
 #if !defined(CITRON_RELEASE_HARDENED)
@@ -11,14 +11,14 @@
 
 namespace citron {
 
-// Diagnostic logging toggle — false by default, flipped on at startup only when debugging.
+// Diagnostic logging toggle, false by default, flipped on at startup only when debugging.
 inline bool& LogEnabled() { static bool e = false; return e; }
 
 // Absolute path of the log file. Set once at startup to the data directory; falls back to the
 // working directory if nobody sets it. Writing it relative to the working directory meant the log
 // landed wherever the exe happened to be unpacked, which is exactly the wrong property for the one
 // file that answers "did it attach to Minecraft".
-inline std::string& LogPath() { static std::string p = "citron-lite.log"; return p; }
+inline std::string& LogPath() { static std::string p = "citron-spoofer.log"; return p; }
 
 #if defined(CITRON_RELEASE_HARDENED)
 // Do not ship detailed diagnostic format strings in production artifacts.
@@ -39,7 +39,7 @@ inline void Log(const char* fmt, ...) {
     FILE* f = std::fopen(LogPath().c_str(), "a");
     if (!f) return;
     // elapsed-ms prefix (since first log this run) so wall-clock gaps between
-    // events — e.g. attach -> first module effect — are directly visible.
+    // events (e.g. attach -> first sweep) are directly visible.
     static const auto t0 = std::chrono::steady_clock::now();
     long long ms = std::chrono::duration_cast<std::chrono::milliseconds>(
                        std::chrono::steady_clock::now() - t0).count();

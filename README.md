@@ -39,6 +39,9 @@ the sha256 the site publishes, and swaps it in beside the running copy. **Restar
 launch, runs it. With the switch off it never checks on its own, and **Check now** still works. It
 only ever downloads from citron.lol, and only the file the manifest there names.
 
+A copy you build yourself starts with Auto update **off**, because an update is the official build
+and installing it replaces yours. Turn it on in Settings if that is what you want.
+
 ## Building
 
 MinGW-w64 (g++ 13+), C++20:
@@ -56,16 +59,23 @@ cmake --build build-msvc
 ```
 
 The UI faces are compiled in, so the exe runs on its own. `tools/embed_fonts.py` regenerates
-`include/citron/font_data.h` after a font change, and `tools/gen_gear.py` regenerates the settings
-gear outline from its SVG path.
+`include/citron/font_data.h` after a font change, and `tools/gen_gear.py` and `tools/gen_icons.py`
+regenerate the settings gear and the other icons from their SVG paths.
 
 ### Publishing a release
 
-Bump `kVersion` and `kVersionName` in `include/citron/version.h` and build. Then stage the exe and
-its manifest into a CCC checkout, and deploy the site from `main`:
+For maintainers. Bump `kVersion` and `kVersionName` in `include/citron/version.h` (and the version
+in `citron.rc`), then make the official build, which is the only kind `tools/publish.py` accepts:
 
 ```bash
-python tools/publish.py --site-dir <CCC checkout>/apps/website/public
+SPOOF_OFFICIAL=1 ./build_mingw.sh
+```
+
+Then stage the exe and its manifest into a checkout of the citron.lol website repository (private)
+and deploy the site from its `main`:
+
+```bash
+python tools/publish.py --site-dir <website checkout>/apps/website/public
 ```
 
 Installed copies only take a release whose `kVersion` is higher than their own.

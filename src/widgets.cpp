@@ -22,7 +22,7 @@ bool g_sldHoverCur = false, g_sldHoverLast = false; // mouse over a slider track
 inline ImVec2 add(ImVec2 a, ImVec2 b) { return ImVec2(a.x + b.x, a.y + b.y); }
 } // namespace
 
-// True if the mouse was over a slider last frame — panels check this to hand the wheel to the
+// True if the mouse was over a slider last frame; panels check this to hand the wheel to the
 // slider (fine step-nudge) instead of scrolling the content.  Last-frame value dodges the
 // chicken-and-egg (content scroll is read before the sliders render this frame).
 bool WheelOverSlider() { return g_sldHoverLast; }
@@ -73,7 +73,7 @@ Hit Item(const char* id, ImVec2 a, ImVec2 b) {
 void AllowOverlap() { ImGui::SetNextItemAllowOverlap(); }
 
 // ImGui::PushClipRect (not the draw-list one) also narrows window->ClipRect, so items
-// scrolled outside the region are culled from hit-testing — otherwise content hidden
+// scrolled outside the region are culled from hit-testing, otherwise content hidden
 // under the header/sidebar stays clickable (click-through).
 void PushClip(ImVec2 a, ImVec2 b, bool intersect) { ImGui::PushClipRect(S(a), S(b), intersect); }
 void PopClip()                                     { ImGui::PopClipRect(); }
@@ -314,7 +314,7 @@ void RangeRow(const char* id, float x, float* y, float width, const char* label,
         return std::clamp(v, mn, mx);
     };
 
-    // "lo - hi unit" value text (ASCII hyphen — the mono font's glyph range has no en dash)
+    // "lo - hi unit" value text (ASCII hyphen: the mono font's glyph range has no en dash)
     std::string vt = FormatValue(*lo, step) + " - " + FormatValue(*hi, step);
     if (unit && *unit) vt += unit;
     Text(Font::MonoSm, 10.f, ImVec2(x, labelY), col::TextMute, label);
@@ -350,8 +350,8 @@ void RangeRow(const char* id, float x, float* y, float width, const char* label,
         auto it = g_rangeActive.find(key);
         int which = (it != g_rangeActive.end()) ? it->second : 0;
         if (which == -1) {                     // undecided (overlapping grab): the first pixel of travel off
-            if      (mr > g_rangePress) which = 1;   // the press point decides the thumb — right pulls hi,
-            else if (mr < g_rangePress) which = 0;   // left pulls lo — with no dead spot before it responds
+            if      (mr > g_rangePress) which = 1;   // the press point decides the thumb: right pulls hi,
+            else if (mr < g_rangePress) which = 0;   // left pulls lo, with no dead spot before it responds
             if (which != -1) g_rangeActive[key] = which;
         }
         if (which == 0)      { *lo = raw; if (*lo > *hi) *lo = *hi; }
@@ -366,7 +366,7 @@ void RangeRow(const char* id, float x, float* y, float width, const char* label,
             }
         }
         *lo = snap(*lo); *hi = snap(*hi);
-        if (*lo > *hi) std::swap(*lo, *hi);     // a nudge can cross the thumbs — keep lo <= hi
+        if (*lo > *hi) std::swap(*lo, *hi);     // a nudge can cross the thumbs, so keep lo <= hi
     }
     pl = std::clamp((*lo - mn) / (mx - mn), 0.f, 1.f);
     ph = std::clamp((*hi - mn) / (mx - mn), 0.f, 1.f);
@@ -505,7 +505,7 @@ void IconClose(ImVec2 c, float s, ImU32 col, float th) {
     g_dl->AddLine(S(ImVec2(c.x + h, c.y - h)), S(ImVec2(c.x - h, c.y + h)), col, th);
 }
 void IconPencil(ImVec2 c, float s, ImU32 col, float th) {
-    // SOLID 45° pencil — filled body + filled nib.  Filled shapes anti-alias cleanly at ~13px;
+    // SOLID 45° pencil: filled body + filled nib.  Filled shapes anti-alias cleanly at ~13px;
     // the earlier thin-outline + floating ferrule line read as noise/glitches that small.
     (void)th;
     c = ImVec2((float)(int)(c.x + 0.5f), (float)(int)(c.y + 0.5f));   // pixel-snap the center for crisp edges

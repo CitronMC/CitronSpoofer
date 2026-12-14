@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Citron Spoofer — standalone build (MinGW-w64, C++20).
+# Citron Spoofer: standalone build (MinGW-w64, C++20).
 #   ./build_mingw.sh         build -> build/CitronSpoofer.exe
 #   ./build_mingw.sh run     build + launch
 #   ./build_mingw.sh clean   remove build/
@@ -29,7 +29,12 @@ INCLUDES="-I$IMGUI -I$IMGUI/backends -Iinclude"
 LTO="-flto"
 [ "${SPOOF_LTO:-1}" = "0" ] && LTO="" && echo "*** LTO disabled ***"
 
-CXXFLAGS="-std=c++20 -O2 $LTO -ffunction-sections -fdata-sections -fstack-protector-strong -DNDEBUG -DUNICODE -D_UNICODE -DWIN32_LEAN_AND_MEAN -pthread $INCLUDES -Wall -Wno-unknown-pragmas"
+# SPOOF_OFFICIAL=1 is for the citron.lol release only: it turns auto update on by default and marks
+# the exe so tools/publish.py accepts it. Builds without it start with auto update off.
+OFFICIAL=""
+[ "${SPOOF_OFFICIAL:-0}" = "1" ] && OFFICIAL="-DCITRON_OFFICIAL_BUILD" && echo "*** official build ***"
+
+CXXFLAGS="-std=c++20 -O2 $LTO $OFFICIAL -ffunction-sections -fdata-sections -fstack-protector-strong -DNDEBUG -DUNICODE -D_UNICODE -DWIN32_LEAN_AND_MEAN -pthread $INCLUDES -Wall -Wno-unknown-pragmas"
 LDFLAGS="-mwindows -static -static-libgcc -static-libstdc++ -pthread $LTO -Wl,--gc-sections -Wl,--dynamicbase -Wl,--high-entropy-va -Wl,--nxcompat"
 LIBS="-ld3d11 -ldxgi -ld3dcompiler -ldwmapi -lgdi32 -luser32 -lole32 -limm32 -lshell32 -lversion -ladvapi32 -lwinhttp -lbcrypt"
 
@@ -47,11 +52,11 @@ for source in $IMGUI_SRC $APP_SRC; do
   if "$CXX" $CXXFLAGS -c "$source" -o "$object"; then OBJS="$OBJS $object"; else echo "  *** FAILED: $source"; FAIL=1; fi
 done
 set -e
-[ "$FAIL" -ne 0 ] && echo "compile errors — aborting link" && exit 1
+[ "$FAIL" -ne 0 ] && echo "compile errors, aborting link" && exit 1
 
 RES="$OBJ/citron_spoofer_res.o"
 echo "  RC  citron.rc"
-"$WINDRES" citron.rc -O coff --include-dir include -o "$RES"
+"$WINDRES" $OFFICIAL citron.rc -O coff --include-dir include -o "$RES"
 OBJS="$OBJS $RES"
 
 echo "  LINK $OUT"

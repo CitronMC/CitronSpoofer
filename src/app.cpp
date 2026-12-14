@@ -20,6 +20,7 @@ namespace {
 
 ImU32 kAmber = IM_COL32(0xe5, 0xc1, 0x5a, 0xff);   // #e5c15a "not supported"
 
+const char* kUrlGithub  = "https://github.com/CitronMC/CitronSpoofer";
 const char* kUrlDiscord = "https://discord.gg/y3MVspPzKQ";
 const char* kUrlKofi    = "https://ko-fi.com/center2055";
 
@@ -675,8 +676,7 @@ void App::SettingsPopover() {
     // links, same set the Citron Launcher carries
     cui::Line(ImVec2(px, ry - 2), ImVec2(rw, ry - 2), col::HairlineW, 1.f);
     struct Link { const char* label; const char* url; };
-    // No GitHub row while the repo is private: it would dead-end for anyone the exe is shared with.
-    const Link links[] = { { "Discord", kUrlDiscord }, { "Ko-fi", kUrlKofi } };
+    const Link links[] = { { "GitHub", kUrlGithub }, { "Discord", kUrlDiscord }, { "Ko-fi", kUrlKofi } };
     float lx = px;
     for (int i = 0; i < (int)(sizeof(links) / sizeof(links[0])); ++i) {
         const float lw = cui::Measure(Font::BodySm, 13.f, links[i].label).x;
@@ -744,8 +744,15 @@ void App::ApplyLaunchWithWindows(bool on) {
     if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Run", 0, KEY_SET_VALUE, &k) != ERROR_SUCCESS)
         return;
     if (on) {
-        wchar_t path[MAX_PATH]; GetModuleFileNameW(nullptr, path, MAX_PATH);
-        RegSetValueExW(k, L"CitronSpoofer", 0, REG_SZ, (const BYTE*)path, (DWORD)((wcslen(path) + 1) * sizeof(wchar_t)));
+        wchar_t path[MAX_PATH] = {};
+        const DWORD n = GetModuleFileNameW(nullptr, path, MAX_PATH);
+        if (n && n < MAX_PATH) {
+            // Quoted: an unquoted Run entry under a folder with a space in its name is split at the
+            // space, so Windows tries C:\Program.exe and the like before the real path.
+            const std::wstring command = L"\"" + std::wstring(path) + L"\"";
+            RegSetValueExW(k, L"CitronSpoofer", 0, REG_SZ, (const BYTE*)command.c_str(),
+                           (DWORD)((command.size() + 1) * sizeof(wchar_t)));
+        }
     } else {
         RegDeleteValueW(k, L"CitronSpoofer");
     }

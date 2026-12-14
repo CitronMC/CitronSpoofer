@@ -9,7 +9,7 @@ namespace { ID3D11ShaderResourceView* g_srv = nullptr; }
 bool LoadLogo(ID3D11Device* dev, ID3D11DeviceContext* ctx) {
     // The wordmark is baked at 4x its titlebar draw size so it can be drawn large
     // and window-scaled without upsampling. A full mip chain keeps the
-    // small titlebar rendition clean too — plain bilinear at 1/8 scale would skip
+    // small titlebar rendition clean too; plain bilinear at 1/8 scale would skip
     // texels and break the letter strokes.
     D3D11_TEXTURE2D_DESC d = {};
     d.Width = kLogoW; d.Height = kLogoH; d.MipLevels = 0; d.ArraySize = 1;

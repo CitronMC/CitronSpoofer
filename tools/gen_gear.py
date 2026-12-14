@@ -3,12 +3,15 @@
 
 ImGui has no SVG path support, and hand-approximating this gear looked wrong at 16 px. Flattening
 the real outline once, offline, keeps the shipped glyph identical to the design atlas.
+
+    python tools/gen_gear.py
 """
 import math
 import os
 import re
 
-OUT = r"D:\CodingProjects\CitronSpoofer\include\citron\gear_path.h"
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+OUT = os.path.join(ROOT, "include", "citron", "gear_path.h")
 
 # Lucide settings gear, 24x24 box, stroke 1.8, plus a hub circle r=3 at (12,12).
 D = ("M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73"

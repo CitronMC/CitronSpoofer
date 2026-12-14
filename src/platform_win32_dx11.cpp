@@ -13,7 +13,9 @@ extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND, UINT, WPARAM,
 namespace citron::platform {
 namespace {
 
-constexpr wchar_t kClass[] = L"CitronLiteWindow";
+// Our own class name. ActivateExistingInstance finds the running copy by class, so sharing Citron
+// Lite's name (where this file came from) could bring Lite to the front instead of the spoofer.
+constexpr wchar_t kClass[] = L"CitronSpooferWindow";
 ImGuiContext* g_wndprocCtx = nullptr;   // context the main window's messages belong to
 
 void CreateRTV(Window& w) {
@@ -115,7 +117,7 @@ LRESULT WINAPI WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     // The UI is authored on a fixed design canvas the renderer scales up to the window. Mouse
     // messages arrive in physical client pixels, so map them into design space BEFORE ImGui sees
     // them. This is what keeps the click position ImGui latches on button-down (and thus a grabbed
-    // slider thumb) under the cursor at any scale — a post-NewFrame override can't, because the
+    // slider thumb) under the cursor at any scale; a post-NewFrame override can't, because the
     // WM_LBUTTONDOWN is already queued behind the physical WM_MOUSEMOVE by the time it runs.
     LPARAM imguiLp = lp;
     if (w && w->scale > 0.f && w->scale != 1.f) {
@@ -302,7 +304,7 @@ bool Init(Window& w, int width, int height, const wchar_t* title, float cornerRa
     wc.hInstance     = GetModuleHandleW(nullptr);
     wc.hCursor       = LoadCursor(nullptr, IDC_ARROW);
     wc.lpszClassName = kClass;
-    // app icon (resource id 1 from citron.rc) — large for Alt-Tab, small for the titlebar/taskbar
+    // app icon (resource id 1 from citron.rc), large for Alt-Tab, small for the titlebar/taskbar
     wc.hIcon   = (HICON)LoadImageW(wc.hInstance, MAKEINTRESOURCEW(1), IMAGE_ICON, 0, 0, LR_DEFAULTSIZE);
     wc.hIconSm = (HICON)LoadImageW(wc.hInstance, MAKEINTRESOURCEW(1), IMAGE_ICON,
                                    GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), 0);
@@ -500,7 +502,7 @@ void Close(Window& w)    { w.wantClose = true; }
 
 // ── window opacity ───────────────────────────────────────────────────────────
 // Uniform window alpha, applied by the ULW compositor as SourceConstantAlpha (it scales
-// the whole per-pixel-alpha image, including the antialiased corners).  No LWA_ALPHA —
+// the whole per-pixel-alpha image, including the antialiased corners).  No LWA_ALPHA:
 // that mode is mutually exclusive with UpdateLayeredWindow.
 void SetTranslucency(Window& w, int alpha, bool /*legacy*/) {
     if (alpha < 0) alpha = 0; else if (alpha > 255) alpha = 255;

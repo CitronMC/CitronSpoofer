@@ -33,7 +33,7 @@ bool IsHex(char c) {
     return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
 }
 
-// The first run of exactly-32 hex, else a dashed GUID (dashes stripped), else "" — the same shapes
+// The first run of exactly-32 hex, else a dashed GUID (dashes stripped), else "": the same shapes
 // Bedrock's device id takes on the wire and in the credential store.
 std::string ExtractId(const std::string& text) {
     const size_t n = text.size();
@@ -778,8 +778,9 @@ void Engine::Worker() {
         // 2. refresh live state
         Refresh();
 
-        // 3. auto keep-applied: once a spoof is live, a server join rebuilds the ORIGINAL id in
-        //    memory. When those copies reappear, re-roll and re-sweep so every join gets a new id.
+        // 3. auto keep-applied: once a spoof is live, the game keeps re-deriving the ORIGINAL id in
+        //    memory. When those copies reappear, sweep them back to the SAME spoofed id (the block
+        //    after 2b). A new id per join comes from the join watch in 2b, not from here.
         bool ready, applied, autoOn; unsigned long pid; std::string original, spoofed;
         {
             std::lock_guard<std::mutex> g(mx_);
@@ -836,8 +837,9 @@ Engine::ProbeResult Engine::Probe(bool doSpoof) {
     HANDLE test = Open(pid, kAccessRW);
     r.canWrite = test != nullptr;
     if (test) CloseHandle(test);
-    r.attached = Open(pid, kAccessRO) != nullptr;
-    if (r.attached) { HANDLE t = Open(pid, kAccessRO); if (t) CloseHandle(t); }
+    HANDLE ro = Open(pid, kAccessRO);
+    r.attached = ro != nullptr;
+    if (ro) CloseHandle(ro);
 
     r.version = DetectVersion(pid);
     r.supported = IsSupported(r.version);

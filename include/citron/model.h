@@ -1,4 +1,4 @@
-// Citron Spoofer — minimal model surface. The spoofer has no module model; this exists only to
+// Citron Spoofer: minimal model surface. The spoofer has no module model; this exists only to
 // satisfy the shared widgets.cpp (its slider rows format numbers through FormatValue).
 #pragma once
 #include <string>

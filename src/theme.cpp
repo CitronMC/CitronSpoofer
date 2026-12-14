@@ -197,13 +197,13 @@ float       g_builtDensity = 0.f; // density the current atlas was rasterized at
 
 // Clamp the rasterization density. Floor at 1x: when the window shrinks below the
 // design size it's sharper to minify the 1x (3x-oversampled) atlas on the GPU than
-// to rasterize 10-15px fonts even smaller — sub-design rasterization turns hairline
+// to rasterize 10-15px fonts even smaller, and sub-design rasterization turns hairline
 // stems into mush. Above ~3x the atlas cost outgrows any visible gain.
 float ClampDensity(float d) { return d < 1.f ? 1.f : (d > 3.f ? 3.f : d); }
 
 // (Re)build the full atlas with glyphs rasterized at design-size × density.
 // RasterizerDensity leaves every metric in design units, so layout is identical
-// at any density — only the bitmap resolution changes.
+// at any density; only the bitmap resolution changes.
 void BuildAtlas(float density) {
     ImFontAtlas* atlas = ImGui::GetIO().Fonts;
     atlas->Clear();
@@ -230,7 +230,7 @@ void BuildAtlas(float density) {
         g_fonts[(size_t)slot] = f;
     };
 
-    // family files expected in assets/fonts/ (OFL — see assets/fonts/README.txt)
+    // family files expected in assets/fonts/ (OFL, see assets/fonts/README.txt)
     load(Font::Body,    "HankenGrotesk-Regular.ttf",     15.0f, { sys("segoeui.ttf") });
     load(Font::BodySm,  "HankenGrotesk-Regular.ttf",     13.0f, { sys("segoeui.ttf") });
     load(Font::Title,   "SchibstedGrotesk-SemiBold.ttf", 16.0f, { sys("seguisb.ttf"), sys("segoeuib.ttf"), sys("segoeui.ttf") });

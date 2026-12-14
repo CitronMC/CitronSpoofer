@@ -1,4 +1,4 @@
-// Citron Lite — theme tokens (colors, accent, fonts).
+// Citron Spoofer: theme tokens (colors, accent, fonts).
 #pragma once
 #include "imgui.h"
 #include <string>
@@ -9,11 +9,11 @@ namespace citron {
 // One atlas font per (family, representative size). Off-sizes are rendered with
 // ImDrawList::AddText(font, size, ...) which scales from the nearest atlas entry.
 enum class Font {
-    Body,       // Outfit 15   — body / labels
-    BodySm,     // Outfit 13   — small captions
-    Title,      // Space Grotesk 16 — module/section titles
-    TitleLg,    // Space Grotesk 18 — header title
-    Display,    // Space Grotesk 40 — big CPS numbers
+    Body,       // Hanken Grotesk 15, body and labels
+    BodySm,     // Hanken Grotesk 13, small captions
+    Title,      // Schibsted Grotesk SemiBold 16, section titles
+    TitleLg,    // Schibsted Grotesk SemiBold 18, header title
+    Display,    // Schibsted Grotesk Bold 40, the large figures
     Mono,       // JetBrains Mono 12
     MonoSm,     // JetBrains Mono 10
     Count
@@ -26,7 +26,7 @@ enum class Font {
 // window / monitor DPI instead of being bilinear-stretched from a 1x atlas.
 void LoadFonts(const char* assetsFontDir, float rasterDensity = 1.f);
 // Re-rasterize the atlas when the window scale settled on a new value. Returns
-// true when the atlas was rebuilt — the caller must then recreate the renderer's
+// true when the atlas was rebuilt; the caller must then recreate the renderer's
 // font texture. Never call between ImGui::NewFrame and ImGui::Render.
 bool UpdateFontDensity(float rasterDensity);
 ImFont* GetFont(Font f);

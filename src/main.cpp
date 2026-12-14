@@ -1,4 +1,4 @@
-// Citron Spoofer — entry point: borderless window + D3D11 + ImGui bootstrap and frame loop.
+// Citron Spoofer entry point: borderless window + D3D11 + ImGui bootstrap and frame loop.
 #include "citron/app.h"
 #include "citron/theme.h"
 #include "citron/logo.h"

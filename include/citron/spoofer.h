@@ -1,10 +1,9 @@
-// Citron Spoofer — device-id engine.
+// Citron Spoofer: device-id engine.
 //
 // Fully EXTERNAL (no injection): it attaches to Minecraft.Windows.exe with OpenProcess and rewrites
 // every copy of the device id in the game's writable memory. Bedrock derives the device id at runtime
 // and caches ~hundreds of copies, and the login reads one of those copies, so replacing a single
-// member is not enough — the sweep overwrites all of them (proven on the wire). The persistent half
-// (clientId.txt and cached tracking files) is handled by citron::identity.
+// member is not enough: the sweep overwrites all of them (proven on the wire).
 #pragma once
 #include <atomic>
 #include <condition_variable>

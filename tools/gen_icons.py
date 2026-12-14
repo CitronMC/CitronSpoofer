@@ -1,15 +1,18 @@
 #!/usr/bin/env python3
 """Flatten Lucide icon SVG paths into polylines and emit a C++ header.
 
-ImGui cannot stroke an SVG path, and hand-approximating these read as wrong at 16 px (the user said
-so twice). This flattens the real paths once, offline, including curves and arcs, preserving each
-subpath and whether it closes, because these glyphs are open strokes rather than filled outlines.
+ImGui cannot stroke an SVG path, and hand-approximating these read as wrong at 16 px. This flattens
+the real paths once, offline, including curves and arcs, preserving each subpath and whether it
+closes, because these glyphs are open strokes rather than filled outlines.
+
+    python tools/gen_icons.py
 """
 import math
 import os
 import re
 
-OUT = r"D:\CodingProjects\CitronSpoofer\include\citron\icons_path.h"
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+OUT = os.path.join(ROOT, "include", "citron", "icons_path.h")
 
 # Lucide, 24x24 box, stroke 1.8-2, round caps and joins.
 # The copy glyph's front <rect x=9 y=9 w=12 h=12 rx=2> is written out as its equivalent path.

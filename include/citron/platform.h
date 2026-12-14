@@ -1,4 +1,4 @@
-// Citron Lite — Win32 borderless window + D3D11 device/swapchain.
+// Citron Spoofer: Win32 borderless window + D3D11 device/swapchain.
 #pragma once
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN

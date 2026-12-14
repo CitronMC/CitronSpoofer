@@ -1,4 +1,4 @@
-// Citron Lite — immediate-mode widget helpers.
+// Citron Spoofer: immediate-mode widget helpers.
 // All coordinates are DESIGN-SPACE (relative to the window top-left, 1:1 with
 // the 924x604 mock). Helpers convert to screen space internally.
 #pragma once
@@ -7,7 +7,7 @@
 
 namespace cui {
 
-// frame setup — origin is the window content top-left in screen space
+// frame setup: origin is the window content top-left in screen space
 void        Begin(ImVec2 origin);
 ImVec2      Origin();
 ImDrawList* DL();
@@ -54,7 +54,7 @@ bool  ValueFieldOpen(const char* id);
 float SliderRow(const char* id, float x, float* y, float width,
                 const char* label, float value, float mn, float mx, float step, const char* unit);
 
-// two-thumb range slider (o——o); edits *lo/*hi in place, advances *y past the block.
+// two-thumb range slider (o--o); edits *lo/*hi in place, advances *y past the block.
 void RangeRow(const char* id, float x, float* y, float width, const char* label,
               float* lo, float* hi, float mn, float mx, float step, const char* unit);
 

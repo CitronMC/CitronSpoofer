@@ -1,4 +1,4 @@
-// Citron Lite — logo texture (rasterized from assets/logo.svg at build time,
+// Citron Spoofer: the "citron" wordmark texture (pre-rasterized from the Citron logo,
 // embedded as RGBA in logo_data.h, uploaded to a D3D11 texture here).
 #pragma once
 #include "imgui.h"

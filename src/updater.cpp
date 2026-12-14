@@ -66,13 +66,15 @@ void SetPercent(int percent) {
 // knows, so a line the updater put there would be gone after the next save.
 std::string SettingPath() { return paths::DataDir() + "auto-update.txt"; }
 
+// With no saved choice an official build updates itself and a build made from source does not: the
+// update is the official exe, and fetching it would quietly replace whatever was built here.
 bool LoadEnabled() {
     FILE* f = std::fopen(SettingPath().c_str(), "r");
-    if (!f) return true;                       // on unless the user turned it off
+    if (!f) return kOfficialBuild;
     int value = 1;
     const bool ok = std::fscanf(f, "%d", &value) == 1;
     std::fclose(f);
-    return !ok || value != 0;
+    return ok ? value != 0 : kOfficialBuild;
 }
 
 void SaveEnabled(bool enabled) {

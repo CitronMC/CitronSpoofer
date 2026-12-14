@@ -9,6 +9,12 @@ endif()
 
 add_compile_definitions(UNICODE _UNICODE WIN32_LEAN_AND_MEAN NDEBUG)
 
+# Releases only: auto update on by default, and the marker tools/publish.py requires (see version.h).
+option(CITRON_OFFICIAL_BUILD "Build the citron.lol release" OFF)
+if(CITRON_OFFICIAL_BUILD)
+  add_compile_definitions(CITRON_OFFICIAL_BUILD)
+endif()
+
 set(IMGUI third_party/imgui)
 set(IMGUI_SRC
   ${IMGUI}/imgui.cpp ${IMGUI}/imgui_draw.cpp ${IMGUI}/imgui_tables.cpp ${IMGUI}/imgui_widgets.cpp

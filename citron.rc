@@ -1,4 +1,4 @@
-// Citron Spoofer — Win32 resources.
+// Citron Spoofer: Win32 resources.
 1 ICON "assets/citron.ico"
 
 #include <windows.h>
@@ -18,6 +18,10 @@ FILETYPE        VFT_APP
             VALUE "ProductName",      "Citron Spoofer\0"
             VALUE "ProductVersion",   "1.1.0.0\0"
             VALUE "OriginalFilename", "CitronSpoofer.exe\0"
+#ifdef CITRON_OFFICIAL_BUILD
+            // tools/publish.py looks for this exact text and refuses an exe without it
+            VALUE "Comments",         "Official citron.lol build\0"
+#endif
         }
     }
     BLOCK "VarFileInfo"
